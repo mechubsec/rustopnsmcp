@@ -15,7 +15,7 @@ FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a8
 # Builder stage: Debian 13 slim with Rust 1.98.1, matching rust-toolchain.toml.
 # Pinned to the multi-arch image index digest (matches what `rust:1.98-slim-trixie`
 # resolves to as of this pin; same digest rustunifimcp pins for that floating tag).
-FROM rust:1.99.1-slim-trixie@sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7 AS builder
+FROM rust:1.100.0-slim-trixie@sha256:24516ae4487ab804e3db145c93f7240e58e225587ab9b7c62ea31a218727bf67 AS builder
 
 WORKDIR /build
 
