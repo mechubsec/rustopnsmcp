@@ -16,7 +16,7 @@ jobs:
       contents: write   # gh release upload
       packages: write   # cosign attest pushes the attestation to GHCR
       id-token: write   # keyless cosign signing
-    uses: mechubsec/mecmcp/.github/workflows/reusable-attest-release-sbom.yml@2f10880a37703b4a3f759beb4992413c86c7ac18 # v0.34.0
+    uses: mechubsec/mecmcp/.github/workflows/reusable-attest-release-sbom.yml@8fb19706d784e609b70f5a3c8ef31f252892f3a4 # v0.36.0
     with:
       image: ghcr.io/${{ github.repository }}
       cargo-manifest-path: rustopnsmcp/Cargo.toml
