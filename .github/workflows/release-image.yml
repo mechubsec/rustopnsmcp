@@ -41,7 +41,7 @@ jobs:
       # short-lived certificate. A reusable workflow's permissions can only be
       # narrowed by its caller, so this job must grant them itself.
       id-token: write
-    uses: mechubsec/mecmcp/.github/workflows/reusable-release-image.yml@8fb19706d784e609b70f5a3c8ef31f252892f3a4 # v0.36.0
+    uses: mechubsec/mecmcp/.github/workflows/reusable-release-image.yml@4d10ee815a2a3b8295c24c37966c9c608046d5b6 # v0.38.4
     with:
       image: ghcr.io/${{ github.repository }}
       # platforms keeps its default, linux/amd64 + linux/arm64.
