@@ -69,7 +69,7 @@ RUN triplet="$(gcc -dumpmachine | sed 's/-pc-/-/')" \
 # Runtime stage: distroless base-nossl, Debian 13, nonroot user. No
 # libssl3t64/libcrypto: the binary is rustls-only, and libssl3t64 carries
 # unfixed CVE-2026-124709. Pinned to the multi-arch image index digest.
-FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:4006ac92504be607b70de01d1f64f38288c69fcd8faa820f6d3aed266ea32ac5
+FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:a6d287ece9070d33e24682f426e24c95f3ee30ca5a5ffc0826d6be87aba0441b
 
 USER 65532:65532
 

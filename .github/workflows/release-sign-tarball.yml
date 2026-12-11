@@ -87,7 +87,7 @@ jobs:
           ref: ${{ needs.resolve-tag.outputs.commit }}
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.98.1
 
@@ -163,7 +163,7 @@ jobs:
     permissions:
       contents: write
       id-token: write # keyless cosign; a reusable workflow cannot widen these
-    uses: mechubsec/mecmcp/.github/workflows/reusable-sign-release-tarball.yml@8fb19706d784e609b70f5a3c8ef31f252892f3a4 # v0.36.0
+    uses: mechubsec/mecmcp/.github/workflows/reusable-sign-release-tarball.yml@4d10ee815a2a3b8295c24c37966c9c608046d5b6 # v0.38.4
     with:
       tag: ${{ needs.resolve-tag.outputs.tag }}
       asset-pattern: 'rustopnsmcp-v*.tar.gz'
