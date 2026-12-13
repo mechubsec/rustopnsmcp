@@ -9,6 +9,9 @@ has been released yet, so everything is under Unreleased.
 
 ### Changed
 
+- Test-only `rcgen` now uses aws-lc-rs, so `ring` is no longer in the dependency graph
+  and the only rustls provider is aws-lc-rs (TLS offers X25519MLKEM768 hybrid
+  post-quantum key exchange by default).
 - The container image runs on `distroless/base-nossl-debian13` instead of `cc-debian13`,
   dropping libssl3t64 (unfixed CVE-2026-124709); the binary is rustls-only.
 
