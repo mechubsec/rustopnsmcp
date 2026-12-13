@@ -176,7 +176,10 @@ async fn main() -> Result<()> {
     .map_err(|error| anyhow::anyhow!("{error}"))?;
 
     let registry = Arc::new(DeviceRegistry::load(&cli.common.device_mapping)?);
+    let feed_origins = rustopnsmcp_core::changeset::FeedOrigins::parse(&cli.feed_origins)
+        .map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
     let options = rustopnsmcp::server::ServerOptions {
+        feed_origins,
         web_enabled_approver: cli.web_approver.web_enabled_approver,
         inventory_readonly: cli.inventory_readonly,
         direct_commit,

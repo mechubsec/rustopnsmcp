@@ -8,6 +8,7 @@
 
 # --- CLI flags ---
 flag|only-opns|--max-inflight-requests-per-device|never|the mecmcp LimitsConfig name; rustjunosmcp still spells it per-router
+flag|only-opns|--feed-origin|never|OPNsense-only: pins the mecfeedmcp origin urltable aliases may fetch from (#51)
 flag|only-opns|--trusted-proxy|never|shared mecmcp_transport::LimitsConfig::trusted_proxies flag; rustjunosmcp at this pin has not adopted it
 flag|only-junos|--max-inflight-requests-per-router|never|rustjunosmcp's legacy spelling of --max-inflight-requests-per-device
 flag|only-opns|--otel-endpoint|never|shared mecmcp_runtime::cli::Cli flag; wired to AuditConfig::otel here

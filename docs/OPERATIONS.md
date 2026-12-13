@@ -181,12 +181,21 @@ the optional `--audit-log-file` sink described above.
 
 ## Subscribing to a mecfeedmcp feed
 
-A subscription is a one-time URL-table alias that a human creates in the
-OPNsense web UI. It is not created through this server:
-`rustopnsmcp-core/src/changeset/validate.rs` refuses `url` and `urltable` alias
-types by design, because such an alias makes the firewall fetch a remote list
-"because a model chose this type, not because a human approved a specific URL".
-Issue #51 tracks whether change sets should govern it.
+A subscription is a URL-table alias. This server stages one through the normal
+change-set flow (two-person approval; `--lab-mode` waives it as for every write),
+but only when the operator pinned the feed host. Add `--feed-origin
+https://<serve host>:8443` (repeatable, a bare https origin) to the server's
+command line. Without it every `urltable` alias is refused, and the `url` alias
+type is always refused.
+
+With an origin set, every URL in a staged `urltable` alias must be `https`, have
+no userinfo, query or fragment, match a configured origin's host and port
+exactly, and have the path `/feeds/opnsense-url-table/address`, `.../prefix` or
+`.../domain` written exactly (trailing slashes, dot segments, percent-encoding
+and `//` are refused). `updatefreq` is required and must be a string of 0.25 to 365 days (for example `"1"`). The server does
+not stage `authtype`, `username` or `password`, so credentials never pass
+through a change set; set them in the web UI after the alias is applied.
+An update that puts a URL in `content` must also state `"type": "urltable"`.
 
 Set up mecfeed-serve first, or OPNsense is refused. Follow the
 [mecfeedmcp operations guide](https://github.com/mechubsec/mecfeedmcp/blob/main/docs/operations.md):
@@ -209,11 +218,14 @@ Then on the firewall:
 
 3. If serve's certificate is from a private CA, first import that CA in
    System > Trust > Authorities. Otherwise the URL-table download fails.
-4. In Firewall > Aliases, add an alias of type "URL Table (IPs)".
-5. Set the URL to `https://<serve host>:8443/feeds/opnsense-url-table/<kind>`,
-   where `<kind>` is `address`, `prefix` or `domain`.
-6. Set the refresh frequency and Basic authentication with the mecfeed-serve
-   client's name (the `clients.json` `name`) and the generated password.
+4. Stage an alias change set with `type: "urltable"`, `content` set to
+   `https://<serve host>:8443/feeds/opnsense-url-table/<kind>` (`<kind>` is
+   `address`, `prefix` or `domain`) and `updatefreq` in days. Approve and apply
+   it. (Without `--feed-origin`, create the alias by hand in Firewall > Aliases
+   as "URL Table (IPs)" instead.)
+5. In the web UI, open the alias and set Basic authentication with the
+   mecfeed-serve client's name (the `clients.json` `name`) and the generated
+   password.
 
 Observe it with `get_opnsense_feed_status`. It is read-only and lists each
 URL-table alias whose URL path is exactly one of those three:
