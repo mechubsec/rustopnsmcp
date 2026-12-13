@@ -7,6 +7,10 @@ has been released yet, so everything is under Unreleased.
 
 ## [Unreleased]
 
+### Documentation
+
+- README: `Install with your agent` prompt and `guides/agent-install.md` (verified, user-approved install steps for an AI agent).
+
 ### Changed
 
 - The container image runs on `distroless/base-nossl-debian13` instead of `cc-debian13`,
