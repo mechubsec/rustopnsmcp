@@ -56,6 +56,20 @@ Limits, stated plainly:
 
 Design and scope: [mecmcp#425](https://github.com/mechubsec/mecmcp/issues/425).
 
+## Install with your agent
+
+Paste this into Claude Code, Codex, Hermes or another coding agent. It follows
+[guides/agent-install.md](guides/agent-install.md) from the latest release tag,
+verifies the release, and asks before it runs anything:
+
+```text
+Install rustopnsmcp from https://github.com/mechubsec/rustopnsmcp by following guides/agent-install.md in its latest release tag. Verify the release before installing, ask me where to run it, which OPNsense firewalls it can reach and what access it gets, and show me every command before you run it.
+```
+
+The agent never needs a secret in chat: you write the inventory and credential
+files yourself. Nothing has been released yet, so the prompt works once the
+first release is published; the agent stops if there is no release.
+
 ## License
 
 Licensed under [MIT](LICENSE).

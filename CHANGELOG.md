@@ -7,6 +7,10 @@ has been released yet, so everything is under Unreleased.
 
 ## [Unreleased]
 
+### Documentation
+
+- README: `Install with your agent` prompt and `guides/agent-install.md` (verified, user-approved install steps for an AI agent).
+
 ### Changed
 
 - Test-only `rcgen` now uses aws-lc-rs, so `ring` is no longer in the dependency graph
