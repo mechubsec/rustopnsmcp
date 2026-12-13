@@ -13,11 +13,19 @@ has been released yet, so everything is under Unreleased.
 
 ### Changed
 
+- Test-only `rcgen` now uses aws-lc-rs, so `ring` is no longer in the dependency graph
+  and the only rustls provider is aws-lc-rs (TLS offers X25519MLKEM768 hybrid
+  post-quantum key exchange by default).
 - The container image runs on `distroless/base-nossl-debian13` instead of `cc-debian13`,
   dropping libssl3t64 (unfixed CVE-2026-124709); the binary is rustls-only.
 
 ### Added
 
+- `--feed-origin` (repeatable): lets change sets create `urltable` aliases for a
+  mecfeedmcp feed. Every URL must be https on a configured origin with an exact
+  `/feeds/opnsense-url-table/{address,prefix,domain}` path, and `updatefreq` is
+  bounded to 0.25-365 days. Unset keeps refusing `urltable`; `url` stays refused.
+  Closes #51.
 - `get_opnsense_feed_status`: read-only report of the device's mecfeedmcp
   subscriptions (URL-table aliases pointing at `/feeds/opnsense-url-table/*`),
   with item counts, last update, and the mecfeed-serve ETag recomputed from

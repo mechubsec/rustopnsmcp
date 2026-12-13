@@ -35,8 +35,8 @@ pub use record::{
 };
 pub use rollback::rollback_to_preimage;
 pub use validate::{
-    canonicalize_mutations, check_single_resource_kind, check_writable_fields, flatten_for_write,
-    validate_locally,
+    FeedOrigins, canonicalize_mutations, check_single_resource_kind, check_writable_fields,
+    flatten_for_write, validate_locally,
 };
 
 // The shared crate exports `Atomicity` and `DeviceTransaction::atomicity()`,
