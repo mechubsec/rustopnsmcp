@@ -69,6 +69,13 @@ pub struct OpnsCli {
     #[arg(long = "inventory-readonly")]
     pub inventory_readonly: bool,
 
+    /// Allow change sets to create `urltable` aliases that fetch a
+    /// mecfeedmcp feed, from this origin only (`https://host[:port]`).
+    /// Repeatable. Unset by default, which refuses every `urltable` alias.
+    /// The URL path must be one of `/feeds/opnsense-url-table/{address,prefix,domain}`.
+    #[arg(long = "feed-origin", value_name = "ORIGIN")]
+    pub feed_origins: Vec<String>,
+
     /// Approver tooling switches shared across mecmcp servers.
     #[command(flatten)]
     pub web_approver: mecmcp_runtime::cli::WebApproverArgs,
@@ -291,6 +298,7 @@ mod tests {
         assert!(!cli.allow_direct_commit);
         assert_eq!(cli.commit_confirm_default_mins, 10);
         assert!(!cli.inventory_readonly);
+        assert!(cli.feed_origins.is_empty());
         assert!(!cli.web_approver.web_enabled_approver);
 
         let cli = OpnsCli::try_parse_from([
@@ -299,12 +307,15 @@ mod tests {
             "--commit-confirm-default-mins",
             "5",
             "--inventory-readonly",
+            "--feed-origin",
+            "https://feeds.example.org:8443",
             "--web-enabled-approver",
         ])
         .expect("parses");
         assert!(cli.allow_direct_commit);
         assert_eq!(cli.commit_confirm_default_mins, 5);
         assert!(cli.inventory_readonly);
+        assert_eq!(cli.feed_origins, ["https://feeds.example.org:8443"]);
         assert!(cli.web_approver.web_enabled_approver);
     }
 

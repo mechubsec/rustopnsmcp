@@ -70,7 +70,7 @@ fn unix_seconds_now() -> u64 {
 }
 
 /// Operator choices the server consults per call.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ServerOptions {
     /// `--web-enabled-approver`: include staged actions in status output.
     pub web_enabled_approver: bool,
@@ -78,6 +78,9 @@ pub struct ServerOptions {
     pub inventory_readonly: bool,
     /// `--allow-direct-commit`, as the shared policy type.
     pub direct_commit: mecmcp_audit::DirectCommitPolicy,
+    /// `--feed-origin`: mecfeed-serve origins `urltable` aliases may fetch
+    /// from. Empty refuses every `urltable` alias.
+    pub feed_origins: rustopnsmcp_core::changeset::FeedOrigins,
 }
 
 impl Default for ServerOptions {
@@ -86,6 +89,7 @@ impl Default for ServerOptions {
             web_enabled_approver: false,
             inventory_readonly: false,
             direct_commit: mecmcp_audit::DirectCommitPolicy::new(false),
+            feed_origins: rustopnsmcp_core::changeset::FeedOrigins::default(),
         }
     }
 }
@@ -964,7 +968,7 @@ impl OpnsenseServer {
         canonicalize_mutations(&mut mutations);
         // Before the pre-image: a disallowed field must never enter a plan a
         // human could approve.
-        if let Err(error) = check_writable_fields(&mutations) {
+        if let Err(error) = check_writable_fields(&mutations, &self.options.feed_origins) {
             return tool_error(format!("change set refused: {error}"));
         }
         if let Err(refusal) =
@@ -1075,7 +1079,7 @@ impl OpnsenseServer {
             Ok(plan) => plan,
             Err(result) => return *result,
         };
-        if let Err(e) = check_writable_fields(&approval_mutations) {
+        if let Err(e) = check_writable_fields(&approval_mutations, &self.options.feed_origins) {
             return tool_error(format!("approval refused: {e}"));
         }
 
@@ -1230,7 +1234,7 @@ impl OpnsenseServer {
             }
         };
 
-        if let Err(e) = check_writable_fields(&mutations) {
+        if let Err(e) = check_writable_fields(&mutations, &self.options.feed_origins) {
             self.settle_failed(
                 claimed,
                 "a claimed change set could not be settled after its \

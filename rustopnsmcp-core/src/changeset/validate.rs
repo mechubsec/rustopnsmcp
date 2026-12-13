@@ -64,15 +64,158 @@ pub(crate) const fn writable_fields(kind: ResourceKind) -> &'static [&'static st
     }
 }
 
-/// Alias types this phase refuses to stage.
+/// Alias types this server refuses to stage outright.
 ///
-/// A `url`/`urltable` alias makes OPNsense itself fetch a remote list on
-/// `reconfigure` and periodically thereafter — an outbound request the
-/// device makes because a model chose this type, not because a human
-/// approved a specific URL. Refusing the type at staging time keeps that
-/// decision out of the model's hands entirely, consistent with every other
-/// resource kind this phase does not govern.
+/// A `url` alias makes OPNsense itself fetch an arbitrary remote list on
+/// `reconfigure` and periodically thereafter — an outbound request the device
+/// makes because a model chose this type, not because a human approved a
+/// specific URL. `urltable` is refused too unless the operator configured
+/// feed origins ([`FeedOrigins`]), in which case it is allowed only for the
+/// pinned mecfeedmcp feed URLs.
 const REFUSED_ALIAS_TYPES: &[&str] = &["url", "urltable"];
+
+/// The only paths a `urltable` alias may fetch: mecfeed-serve's
+/// `/feeds/{format}/{kind}` route with the `opnsense-url-table` format.
+const FEED_PATHS: &[&str] = &[
+    "/feeds/opnsense-url-table/address",
+    "/feeds/opnsense-url-table/prefix",
+    "/feeds/opnsense-url-table/domain",
+];
+
+/// `updatefreq` bounds in days, for `urltable` refresh.
+const UPDATE_FREQ_DAYS: std::ops::RangeInclusive<f64> = 0.25..=365.0;
+
+/// The mecfeed-serve origins (scheme https, host, port) an operator allows
+/// `urltable` aliases to fetch from. Empty (the default) refuses every
+/// `urltable` alias.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FeedOrigins(Vec<(String, u16)>);
+
+impl FeedOrigins {
+    /// Parse operator-supplied origins such as `https://feeds.example.org:8443`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when an origin is not a bare `https` origin: any
+    /// path other than `/`, userinfo, query or fragment is refused.
+    pub fn parse(origins: &[String]) -> Result<Self, String> {
+        let mut parsed_origins = Vec::new();
+        for raw in origins {
+            let url = url::Url::parse(raw).map_err(|e| format!("feed origin is not a URL: {e}"))?;
+            let bare = url.scheme() == "https"
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+                && url.path() == "/";
+            if !bare {
+                return Err(
+                    "feed origin must be a bare https origin (https://host[:port])".to_owned(),
+                );
+            }
+            let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else {
+                return Err("feed origin has no host".to_owned());
+            };
+            parsed_origins.push((host.to_owned(), port));
+        }
+        Ok(Self(parsed_origins))
+    }
+
+    /// Whether no origin is configured.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Check one `urltable` URL: https, no userinfo/query/fragment, a pinned
+    /// origin, and exactly one of [`FEED_PATHS`] with a raw path that equals
+    /// its normalised form.
+    fn check_url(&self, raw: &str) -> Result<(), String> {
+        // The URL is not echoed: it may carry credentials.
+        let refuse = |why: &str| Err(format!("a feed url {why}"));
+        if raw.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return refuse("contains whitespace or control characters");
+        }
+        let Ok(url) = url::Url::parse(raw) else {
+            return refuse("is not an absolute URL");
+        };
+        if url.scheme() != "https"
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return refuse("must be https with no userinfo, query or fragment");
+        }
+        let origin_allowed = matches!(
+            (url.host_str(), url.port_or_known_default()),
+            (Some(host), Some(port)) if self.0.iter().any(|(h, p)| h == host && *p == port)
+        );
+        if !origin_allowed {
+            return refuse("is not on a configured --feed-origin");
+        }
+        // The raw path is whatever follows the authority; the `url` crate
+        // resolves dot segments, `\`, and percent-encoded dots, so a raw
+        // path that differs from the normalised one is a trick, not a feed.
+        let Some(after_scheme) = raw.strip_prefix("https://") else {
+            return refuse("must start with the literal prefix https://");
+        };
+        let raw_path = after_scheme.find('/').map_or("", |at| &after_scheme[at..]);
+        if raw_path != url.path() || !FEED_PATHS.contains(&url.path()) {
+            return refuse("path must be exactly one of the opnsense-url-table feed paths");
+        }
+        Ok(())
+    }
+}
+
+/// Validate a `urltable` alias body against the configured feed origins.
+fn check_urltable(
+    object: &serde_json::Map<String, serde_json::Value>,
+    feed_origins: &FeedOrigins,
+) -> Result<(), String> {
+    if feed_origins.is_empty() {
+        return Err("no --feed-origin is configured, so urltable aliases are refused".to_owned());
+    }
+    let content = object
+        .get("content")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    // `content` is a set written as one string; either separator is accepted.
+    let urls: Vec<&str> = content.split(['\n', ',']).collect();
+    if urls.iter().all(|url| url.is_empty()) {
+        return Err("a urltable alias must name at least one feed URL in content".to_owned());
+    }
+    for raw in urls {
+        feed_origins.check_url(raw)?;
+    }
+    // Required here so an update cannot inherit an out-of-bounds interval.
+    match object.get("updatefreq") {
+        Some(serde_json::Value::String(text)) if text.is_empty() => {
+            Err("a urltable alias needs a non-empty updatefreq".to_owned())
+        }
+        Some(_) => Ok(()),
+        None => Err("a urltable alias must set updatefreq (days)".to_owned()),
+    }
+}
+
+/// Bound `updatefreq` (days): a finite number inside [`UPDATE_FREQ_DAYS`].
+fn check_update_freq(value: &serde_json::Value) -> Result<(), String> {
+    let days = match value {
+        // A JSON number would never equal the string the device reports back,
+        // so verification would misread a landed write; require a string.
+        serde_json::Value::String(s) if s.is_empty() => return Ok(()),
+        serde_json::Value::String(s) => s.parse::<f64>().ok(),
+        _ => None,
+    };
+    match days {
+        Some(d) if UPDATE_FREQ_DAYS.contains(&d) => Ok(()),
+        _ => Err(format!(
+            "updatefreq {value} must be a string number of days from {} to {}",
+            UPDATE_FREQ_DAYS.start(),
+            UPDATE_FREQ_DAYS.end()
+        )),
+    }
+}
 
 /// Required create fields for a resource kind.
 ///
@@ -124,7 +267,10 @@ pub fn check_single_resource_kind(mutations: &[StagedMutation]) -> Result<(), Op
 ///
 /// Returns [`OpnsenseError::WriteRefused`] naming the mutation and the field,
 /// type, or omission that was refused.
-pub fn check_writable_fields(mutations: &[StagedMutation]) -> Result<(), OpnsenseError> {
+pub fn check_writable_fields(
+    mutations: &[StagedMutation],
+    feed_origins: &FeedOrigins,
+) -> Result<(), OpnsenseError> {
     for mutation in mutations {
         let kind = mutation.kind();
         let body = match mutation {
@@ -152,16 +298,44 @@ pub fn check_writable_fields(mutations: &[StagedMutation]) -> Result<(), Opnsens
             }
         }
 
-        if kind == ResourceKind::Alias
-            && let Some(alias_type) = object.get("type").and_then(serde_json::Value::as_str)
-            && REFUSED_ALIAS_TYPES.contains(&alias_type)
-        {
-            return Err(OpnsenseError::WriteRefused(format!(
-                "staged {} sets type '{alias_type}', which this server refuses to write: it \
-                 makes the device itself fetch a remote URL on reconfigure, an outbound \
-                 request this phase does not let a model trigger",
-                mutation.preview()
-            )));
+        if kind == ResourceKind::Alias {
+            let alias_type = object.get("type").and_then(serde_json::Value::as_str);
+            let content = object.get("content").and_then(serde_json::Value::as_str);
+            let refuse = |why: String| {
+                Err(OpnsenseError::WriteRefused(format!(
+                    "staged {} refused: {why}",
+                    mutation.preview()
+                )))
+            };
+            match alias_type {
+                Some("urltable") => {
+                    if let Err(why) = check_urltable(object, feed_origins) {
+                        return refuse(why);
+                    }
+                }
+                Some(refused) if REFUSED_ALIAS_TYPES.contains(&refused) => {
+                    return refuse(format!(
+                        "type '{refused}' makes the device itself fetch a remote URL on \
+                         reconfigure, an outbound request this server does not let a model \
+                         trigger"
+                    ));
+                }
+                // An update may omit `type`; a URL in its content could then
+                // repoint an existing url/urltable alias unchecked.
+                None if content.is_some_and(|c| c.contains("://")) => {
+                    return refuse(
+                        "content holds a URL but the body names no type; stage type \
+                         'urltable' with it"
+                            .to_owned(),
+                    );
+                }
+                _ => {}
+            }
+            if let Some(freq) = object.get("updatefreq")
+                && let Err(why) = check_update_freq(freq)
+            {
+                return refuse(why);
+            }
         }
 
         if matches!(mutation, StagedMutation::Create { .. }) {
@@ -345,7 +519,8 @@ pub fn validate_locally(
 #[cfg(test)]
 mod tests {
     use super::{
-        check_single_resource_kind, check_writable_fields, flatten_for_write, validate_locally,
+        FeedOrigins, check_single_resource_kind, check_writable_fields, flatten_for_write,
+        validate_locally,
     };
     use crate::changeset::{Preimage, ResourceKind, StagedMutation};
     use serde_json::json;
@@ -360,7 +535,7 @@ mod tests {
                 "content": "10.0.0.1"
             }),
         )];
-        assert!(check_writable_fields(&mutations).is_ok());
+        assert!(check_writable_fields(&mutations, &FeedOrigins::default()).is_ok());
     }
 
     #[test]
@@ -369,7 +544,8 @@ mod tests {
             ResourceKind::Alias,
             json!({"name": "web_servers"}),
         )];
-        let error = check_writable_fields(&mutations).expect_err("missing type");
+        let error =
+            check_writable_fields(&mutations, &FeedOrigins::default()).expect_err("missing type");
         assert!(error.to_string().contains("type"), "{error}");
     }
 
@@ -383,7 +559,8 @@ mod tests {
                 "uuid": "should-not-be-settable"
             }),
         )];
-        let error = check_writable_fields(&mutations).expect_err("uuid is not writable");
+        let error = check_writable_fields(&mutations, &FeedOrigins::default())
+            .expect_err("uuid is not writable");
         assert!(error.to_string().contains("uuid"), "{error}");
     }
 
@@ -394,13 +571,13 @@ mod tests {
             "u1",
             json!({"content": "10.0.0.2"}),
         )];
-        assert!(check_writable_fields(&mutations).is_ok());
+        assert!(check_writable_fields(&mutations, &FeedOrigins::default()).is_ok());
     }
 
     #[test]
     fn a_delete_needs_no_body_check() {
         let mutations = vec![StagedMutation::delete(ResourceKind::Alias, "u1")];
-        assert!(check_writable_fields(&mutations).is_ok());
+        assert!(check_writable_fields(&mutations, &FeedOrigins::default()).is_ok());
     }
 
     /// A `url`/`urltable` alias makes the device itself fetch a remote URL on
@@ -416,7 +593,8 @@ mod tests {
                 "content": "https://example.org/list.txt"
             }),
         )];
-        let error = check_writable_fields(&mutations).expect_err("urltable must be refused");
+        let error = check_writable_fields(&mutations, &FeedOrigins::default())
+            .expect_err("urltable must be refused");
         assert!(error.to_string().contains("urltable"), "{error}");
     }
 
@@ -427,8 +605,186 @@ mod tests {
             "u1",
             json!({"type": "url"}),
         )];
-        let error = check_writable_fields(&mutations).expect_err("url must be refused");
+        let error = check_writable_fields(&mutations, &FeedOrigins::default())
+            .expect_err("url must be refused");
         assert!(error.to_string().contains("'url'"), "{error}");
+    }
+
+    const FEED: &str = "https://feeds.example.org:8443/feeds/opnsense-url-table";
+
+    fn origins() -> FeedOrigins {
+        FeedOrigins::parse(&["https://feeds.example.org:8443".to_owned()]).expect("origin")
+    }
+
+    fn urltable_create(content: &str) -> Vec<StagedMutation> {
+        vec![StagedMutation::create(
+            ResourceKind::Alias,
+            json!({"name": "mecfeed", "type": "urltable", "content": content, "updatefreq": "1"}),
+        )]
+    }
+
+    #[test]
+    fn urltable_is_refused_when_no_origin_is_configured() {
+        let mutations = urltable_create(&format!("{FEED}/address"));
+        let error = check_writable_fields(&mutations, &FeedOrigins::default()).expect_err("unset");
+        assert!(error.to_string().contains("--feed-origin"), "{error}");
+    }
+
+    #[test]
+    fn url_type_stays_refused_even_with_an_origin() {
+        let mutations = vec![StagedMutation::create(
+            ResourceKind::Alias,
+            json!({"name": "x", "type": "url", "content": format!("{FEED}/address")}),
+        )];
+        assert!(check_writable_fields(&mutations, &origins()).is_err());
+    }
+
+    #[test]
+    fn pinned_feed_urls_are_accepted() {
+        for url in [
+            format!("{FEED}/address"),
+            format!("{FEED}/prefix"),
+            format!("{FEED}/domain"),
+            // host case and the default port are normalised
+            "https://FEEDS.example.org:8443/feeds/opnsense-url-table/domain".to_owned(),
+            format!("{FEED}/address\n{FEED}/prefix"),
+            format!("{FEED}/address,{FEED}/prefix"),
+        ] {
+            let result = check_writable_fields(&urltable_create(&url), &origins());
+            assert!(result.is_ok(), "{url}: {result:?}");
+        }
+        let default_port =
+            FeedOrigins::parse(&["https://feeds.example.org".to_owned()]).expect("origin");
+        for url in [
+            "https://feeds.example.org/feeds/opnsense-url-table/address",
+            "https://feeds.example.org:443/feeds/opnsense-url-table/address",
+        ] {
+            assert!(
+                check_writable_fields(&urltable_create(url), &default_port).is_ok(),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn urltable_tricks_are_refused() {
+        let bad = [
+            "http://feeds.example.org:8443/feeds/opnsense-url-table/address",
+            "feeds/opnsense-url-table/address",
+            "https://feeds.example.org/feeds/opnsense-url-table/address",
+            "https://feeds.example.org:9000/feeds/opnsense-url-table/address",
+            "https://evil.example.org:8443/feeds/opnsense-url-table/address",
+            "https://feeds.example.org.:8443/feeds/opnsense-url-table/address",
+            "https://feeds.example.org:8443.evil.org/feeds/opnsense-url-table/address",
+            concat!(
+                "https://user",
+                "@feeds.example.org:8443/feeds/opnsense-url-table/address"
+            ),
+            concat!(
+                "https://feeds.example.org:8443",
+                "@evil.org/feeds/opnsense-url-table/address"
+            ),
+            "https://feeds.example.org:8443/feeds/opnsense-url-table/address?x=1",
+            "https://feeds.example.org:8443/feeds/opnsense-url-table/address?",
+            "https://feeds.example.org:8443/feeds/opnsense-url-table/address#f",
+            "https://feeds.example.org:8443/feeds/opnsense-url-table/address/",
+            "https://feeds.example.org:8443/feeds/opnsense-url-table/other",
+            "https://feeds.example.org:8443/feeds/opnsense-url-table",
+            "https://feeds.example.org:8443",
+            "https://feeds.example.org:8443/",
+            "https://feeds.example.org:8443//feeds/opnsense-url-table/address",
+            "https://feeds.example.org:8443/feeds//opnsense-url-table/address",
+            "https://feeds.example.org:8443/feeds/./opnsense-url-table/address",
+            "https://feeds.example.org:8443/feeds/x/../opnsense-url-table/address",
+            "https://feeds.example.org:8443/feeds/%2e%2e/feeds/opnsense-url-table/address",
+            "https://feeds.example.org:8443/feeds/opnsense%2Durl-table/address",
+            "https://feeds.example.org:8443/feeds/opnsense-url-table/%61ddress",
+            "https://feeds.example.org:8443\\feeds\\opnsense-url-table\\address",
+            "https://feeds.example.org:8443/feeds/opnsense-url-table/address ",
+            "https:\u{ff46}eeds.example.org:8443/feeds/opnsense-url-table/address",
+            "https:/feeds.example.org:8443/feeds/opnsense-url-table/address",
+            "https://feeds.example.org:8443/feeds/opnsense-url-table/Address",
+            "",
+        ];
+        for url in bad {
+            assert!(
+                check_writable_fields(&urltable_create(url), &origins()).is_err(),
+                "{url:?}"
+            );
+        }
+        // one good URL does not launder a bad one
+        let mixed = format!("{FEED}/address\nhttps://evil.example.org/x");
+        assert!(check_writable_fields(&urltable_create(&mixed), &origins()).is_err());
+    }
+
+    #[test]
+    fn urltable_update_without_type_cannot_carry_a_url() {
+        let mutations = vec![StagedMutation::update(
+            ResourceKind::Alias,
+            "u1",
+            json!({"content": format!("{FEED}/address")}),
+        )];
+        assert!(check_writable_fields(&mutations, &origins()).is_err());
+    }
+
+    #[test]
+    fn updatefreq_is_bounded() {
+        for (freq, ok) in [
+            ("0.25", true),
+            ("1", true),
+            ("365", true),
+            ("0", false),
+            ("0.1", false),
+            ("366", false),
+            ("NaN", false),
+            ("inf", false),
+            ("abc", false),
+        ] {
+            let mutations = vec![StagedMutation::create(
+                ResourceKind::Alias,
+                json!({"name": "m", "type": "urltable", "updatefreq": freq,
+                       "content": format!("{FEED}/address")}),
+            )];
+            assert_eq!(
+                check_writable_fields(&mutations, &origins()).is_ok(),
+                ok,
+                "{freq}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_numeric_updatefreq_is_refused() {
+        let body =
+            json!({"type": "urltable", "content": format!("{FEED}/address"), "updatefreq": 1});
+        let mutations = vec![StagedMutation::update(ResourceKind::Alias, "u1", body)];
+        assert!(check_writable_fields(&mutations, &origins()).is_err());
+    }
+
+    #[test]
+    fn urltable_requires_a_bounded_updatefreq() {
+        for body in [
+            json!({"type": "urltable", "content": format!("{FEED}/address")}),
+            json!({"type": "urltable", "content": format!("{FEED}/address"), "updatefreq": ""}),
+        ] {
+            let mutations = vec![StagedMutation::update(ResourceKind::Alias, "u1", body)];
+            assert!(check_writable_fields(&mutations, &origins()).is_err());
+        }
+    }
+
+    #[test]
+    fn feed_origin_must_be_a_bare_https_origin() {
+        for bad in [
+            "http://h",
+            "https://h/path",
+            "https://u@h",
+            "https://h?q",
+            "h",
+            "https://h/#f",
+        ] {
+            assert!(FeedOrigins::parse(&[bad.to_owned()]).is_err(), "{bad}");
+        }
+        assert!(FeedOrigins::parse(&[]).expect("empty").is_empty());
     }
 
     #[test]
@@ -594,7 +950,8 @@ mod tests {
             ResourceKind::Rule,
             json!({"description": "Allow LAN to any"}),
         )];
-        let error = check_writable_fields(&mutations).expect_err("missing action/interface");
+        let error = check_writable_fields(&mutations, &FeedOrigins::default())
+            .expect_err("missing action/interface");
         assert!(error.to_string().contains("action"), "{error}");
     }
 
@@ -604,7 +961,7 @@ mod tests {
             ResourceKind::Rule,
             json!({"action": "pass", "interface": "lan", "description": "Allow LAN to any"}),
         )];
-        assert!(check_writable_fields(&mutations).is_ok());
+        assert!(check_writable_fields(&mutations, &FeedOrigins::default()).is_ok());
     }
 
     /// An alias-only field (e.g. `content`) staged on a rule mutation must be
@@ -615,7 +972,8 @@ mod tests {
             ResourceKind::Rule,
             json!({"action": "pass", "interface": "lan", "content": "10.0.0.1"}),
         )];
-        let error = check_writable_fields(&mutations).expect_err("content is alias-only");
+        let error = check_writable_fields(&mutations, &FeedOrigins::default())
+            .expect_err("content is alias-only");
         assert!(error.to_string().contains("content"), "{error}");
     }
 
