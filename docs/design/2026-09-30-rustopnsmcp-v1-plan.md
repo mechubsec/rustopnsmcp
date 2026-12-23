@@ -10340,7 +10340,7 @@ The `action_count` key and the `rollback_failures` rendering are as the code bui
 | `list_pf_states` (`list_opnsense_pf_states`) | `search_page` on `PF_STATES_SEARCH` |
 | `list_arp`, `list_ndp` (`list_opnsense_arp`, `list_opnsense_ndp`) | `search_page` on `ARP_SEARCH`, `NDP_SEARCH` |
 | `pf_statistics` (`get_opnsense_pf_statistics`) | `GET`; require the `info` object |
-| `list_firewall_log` (`list_opnsense_firewall_log`) | refuse `search_phrase`; refuse `offset + limit` over 5000; `GET firewall_log(offset + limit)`; take rows from `offset`; `total` is null; drop `__spec__` and `__digest__` from each row; newest first |
+| `list_firewall_log` (`list_opnsense_firewall_log`) | refuse `search_phrase`; refuse `offset + limit` over 1000; `GET FIREWALL_LOG` (the device's default 1000 entries, because the shared client sends no query strings); take rows from `offset`; `total` is null; drop `__spec__` and `__digest__` from each row; newest first |
 | `activity` (`get_opnsense_activity`) | `headers`, and `processes` with allow-listed `PID, THR, USERNAME, PRI, NICE, SIZE, RES, STATE, TIME, WCPU, COMMAND`; `COMMAND` cut to the executable (D3). Kernel threads look like `[idle{idle: cpu0}]`: keep the bracketed name |
 | `carp_status` (`get_opnsense_carp_status`) | `POST VIP_STATUS` with `rowCount: -1`; return `vips` and `carp` |
 
@@ -10383,7 +10383,7 @@ Install os-frr on opnsense-lab, extend `scripts/live/calls/reads.json`, run ever
 **Owner:** engineer. The security reviewer gates the phase.
 **Gate (spec §4):** each write is applied, verified and rolled back live. The auto-revert is proven by letting a confirm window lapse.
 
-- [ ] P5.1 Write the detailed plan for this phase (writing-plans format) against the code as it stands after the previous gate, append it to this file, and get the reviewer's approval.
+- [x] P5.1 Write the detailed plan for this phase (writing-plans format) against the code as it stands after the previous gate, append it to this file, and get the reviewer's approval.
 - [ ] P5.2 NAT change sets: port-forward (destination NAT; confirm the 26.7 controller live), outbound, 1:1 and NPT. For each: a `ResourceKind` variant, writable fields, pre-image, rollback, commit verb and fingerprint coverage.
 - [ ] P5.3 Static-route change sets.
 - [ ] P5.4 VLAN and VIP change sets.
@@ -10392,6 +10392,33 @@ Install os-frr on opnsense-lab, extend `scripts/live/calls/reads.json`, run ever
 - [ ] P5.7 The mecmcp-policy block in devices.json (spec §3.2, as rustpanosmcp does): `DeviceRegistry` moves from `FileInventory<Device, ()>` to a policy type, and the policy gates change-set creation.
 - [ ] P5.8 Startup reconciliation of interrupted or partial applies (spec §3.3): change sets left `Applying` are reconciled against the device's pre-image at start. Add the `state resolve` subcommand (spec §3.2), and delete the `subcommand|only-junos|state|P5` allowlist entry.
 - [ ] P5.9 Gate evidence: each write applied, verified and rolled back on opnsense-lab; a filter change applied with a short window that is left to lapse, with the auto-revert observed; the security reviewer's sign-off.
+
+### P5 — Detailed plan
+
+**Status:** executed under the maintainer's instruction to complete the plan through P7. It did not get separate line-by-line approval; the phase gate still needs the security reviewer.
+
+**Deviation from P5.6 (confirmed live on 26.7.5, 2026-12-23).** `POST /api/firewall/filter/savepoint` and `/cancelRollback/{rev}` answer 404 "Endpoint not found", and the 26.7.5 source has no savepoint, revert timer or revision argument on `apply`. The device can no longer revert by itself. The confirm window is therefore enforced by this server. Its limit must be stated in the tool descriptions and in OPERATIONS.md: if the applied rule cuts this server off from the device, the revert cannot reach it either. The server keeps retrying and says so in status.
+
+**Decisions**
+
+- **D1 One table, not one method per kind.** `ResourceKind::spec()` returns a `KindSpec` (noun, commit verb, body envelope, label field, search/get/add/set/del/commit paths, writable and required fields). The client's per-kind methods collapse into generic ones. `fingerprint` covers every kind in the table.
+- **D2 Kinds:** `alias`, `rule`, `port_forward`, `outbound_nat`, `one_to_one_nat`, `npt`, `route`, `vlan`, `vip`, `dhcp_host` (Dnsmasq, the backend P4 detected on the lab). Kea reservations are not included: no lab device runs Kea, so the gate could not prove them.
+- **D3 Updates of the new kinds send the whole object.** The VLAN, VIP and route `set` actions read fields the caller did not post: a partial update can rename a VLAN device, blank a VIP address or queue a route for deletion. At creation the staged body is merged over the flattened pre-image, so the approver sees and the digest binds exactly what is sent. Alias and rule updates keep their P3-proven partial form.
+- **D4 VIPs: no CARP and no password.** A CARP VIP needs a password, which must never enter a preview, a pre-image or the state file. `password` is dropped on read, is not writable, and any create, update or delete touching `mode: carp` is refused.
+- **D5 A create must be findable.** After a timeout, a create is looked up by its label. A create whose label already exists in its collection is refused at planning, because rollback could otherwise delete the older object. A create with no label reconciles as "unknown", never as "not applied".
+- **D6 Confirm window:** `rule` only, as the design says; refused for every other kind. Omitted means `--commit-confirm-default-mins`, `0` opts out, `1..=1440` overrides, matching rustjunosmcp. It needs `--state-file`; without one a window is refused, since a restart would lose the revert.
+- **D7 The window lives in the change-set record.** The record stays `applying` with a `task_id` holding the deadline and the created UUIDs. mecmcp keeps such a record across a restart, so startup resumes the timer, or reverts at once if the deadline passed. `operation_id` is the change-set id. While a window is open, every other apply on that device is refused.
+- **D8 Startup never guesses.** An `applying` record with no handle was interrupted mid-apply. If every touched object still matches its pre-image and the plan has no create, it is recorded `failed`. Otherwise it stays `applying`, is logged, and needs `state resolve`. Startup writes to the device only for a lapsed confirm window.
+- **D9 `state resolve`** settles change sets, since this server stores no mecmcp operations. Same flags and confirmation string as rustjunosmcp. It refuses while a server holds the state file.
+- **D10 Policy fails closed.** With no `policy` for a device, change-set creation is refused, as rustpanosmcp does. Entries are `mecmcp-policy` allow-list prefixes over `<operation> <kind>`, for example `create rule` or `update`. Checked again at apply.
+
+**Tasks**
+
+- [ ] **P5-A Kinds** (`changeset/*`, `client.rs`, `endpoints.rs`, `tools/changeset.rs`): D1 to D5. Tests per kind: create, update and delete against the mock device with the exact path and envelope; rollback of each; unknown field refused; fingerprint changes when any one collection changes. Tests for D3 (unsent fields arrive unchanged), D4 (a password never appears in the pre-image or preview) and D5 (duplicate label refused; a timed-out unlabelled create is reported unknown).
+- [ ] **P5-B Confirm window and recovery** (`server/`, `startup.rs`, `cli.rs`, `main.rs`, `state_cmd.rs`): D6 to D9. Tests: lapse reverts and records `failed`; confirm keeps; cancel reverts; confirm after lapse refused; restart before and after the deadline; revert failure retried and visible in status; a second apply refused while a window is open; `state resolve` refuses a wrong confirmation, a settled record and a running server.
+- [ ] **P5-C Policy** (`inventory.rs`, `policy.rs`): D10. Tests: absent policy refuses, prefix allows, other operation refused, malformed entry refuses the load.
+- [ ] **P5-D Wiring and docs:** tool descriptions, README, OPERATIONS.md, CHANGELOG, `packaging/examples/devices.example.json`, allowlist entry `subcommand|only-junos|state|P5` removed, `parity-check --phase P5`.
+- [ ] **P5-E Live gate** on opnsense-lab: each kind created, updated, deleted and rolled back, with the fingerprint equal to the baseline afterwards; one filter change left to lapse, with the revert observed on the device. NAT, route, VLAN and VIP probes use documentation addresses and disabled or unassigned objects, so the management path is not touched.
 
 ## P6 — Direct-commit operations
 
