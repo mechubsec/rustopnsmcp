@@ -156,7 +156,7 @@ fn search_body(args: &ListArgs, page: &PageRequest) -> serde_json::Value {
 
 /// Refuse `search_phrase` on a tool whose endpoint cannot search, instead of
 /// ignoring it.
-fn refuse_search_phrase(args: &ListArgs, tool: &str) -> Result<(), OpnsenseError> {
+pub(crate) fn refuse_search_phrase(args: &ListArgs, tool: &str) -> Result<(), OpnsenseError> {
     if args.search_phrase.is_some() {
         return Err(OpnsenseError::Config(format!(
             "search_phrase is not supported by {tool}"
@@ -231,7 +231,7 @@ pub fn page_slice(all: Vec<serde_json::Value>, page: &PageRequest) -> Page {
 }
 
 /// Run one `search_*` page and shape it.
-async fn search_page(
+pub(crate) async fn search_page(
     client: &OpnsenseClient,
     path: &str,
     args: &ListArgs,
@@ -242,7 +242,7 @@ async fn search_page(
     Ok(page_from(parsed.rows, parsed.total, page))
 }
 
-fn to_json(page: &Page) -> Result<serde_json::Value, OpnsenseError> {
+pub(crate) fn to_json(page: &Page) -> Result<serde_json::Value, OpnsenseError> {
     serde_json::to_value(page).map_err(|error| OpnsenseError::Malformed(error.to_string()))
 }
 
@@ -473,7 +473,7 @@ impl DhcpBackend {
 }
 
 /// Whether a backend's settings say it is enabled; an absent (404) endpoint counts as not enabled.
-async fn backend_enabled(
+pub(crate) async fn backend_enabled(
     client: &OpnsenseClient,
     path: &str,
     pointer: &str,

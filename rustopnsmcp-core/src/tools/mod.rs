@@ -4,10 +4,15 @@
 //! collections and `get_opnsense_<noun>` for single objects or status (spec
 //! §3.1). Change-set tools govern writes to firewall aliases and filter rules.
 
+pub mod backup;
 pub mod changeset;
+pub mod diagnostics;
 pub mod feed;
 pub mod fleet;
+pub mod identity;
 pub mod read;
+pub mod services;
+pub mod vpn;
 
 /// The sentence every tool description carries (spec §3.1: "Every tool
 /// description states its redaction contract").

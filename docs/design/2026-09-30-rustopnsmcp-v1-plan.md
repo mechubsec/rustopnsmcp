@@ -10302,7 +10302,7 @@ The `action_count` key and the `rollback_failures` rendering are as the code bui
 **Owner:** engineer. The security reviewer reviews each new read's redaction.
 **Gate (spec §4):** each read is live-tested, and its redaction is reviewed.
 
-- [ ] P4.1 Write the detailed plan for this phase (writing-plans format) against the code as it stands after the previous gate, append it to this file, and get the reviewer's approval.
+- [x] P4.1 Write the detailed plan for this phase (writing-plans format) against the code as it stands after the previous gate, append it to this file, and get the reviewer's approval.
 - [ ] P4.2 Diagnostics: `list_opnsense_pf_states`, `list_opnsense_arp`, `list_opnsense_ndp`, `get_opnsense_pf_statistics`, `list_opnsense_firewall_log`, `get_opnsense_activity`. Each `ListArgs`-paged, and firewall-log output bounded by `max_bytes`.
 - [ ] P4.3 VPN report: `get_opnsense_vpn_report` covering IPsec SAs, OpenVPN sessions and WireGuard peers. PSKs and private keys are redacted, with tests using secret-shaped fixture values.
 - [ ] P4.4 `get_opnsense_carp_status` (CARP/HA).
@@ -10314,6 +10314,69 @@ The `action_count` key and the `rollback_failures` rendering are as the code bui
 - [ ] P4.10 os-frr read-only routing diagnostics, the one plugin in v1.0 scope (spec §1): `list_opnsense_frr_bgp_neighbors`, `list_opnsense_frr_routes`, refused cleanly when the plugin is absent.
 - [ ] P4.11 Pagination (`limit`/`offset`/`max_bytes`) and the redaction-contract sentence on every new list tool. `every_tool_description_states_the_redaction_contract` and `scripts/parity-check.sh --phase P4` must stay green.
 - [ ] P4.12 Gate evidence: a live run of each new read on opnsense-lab, and the security reviewer's per-read redaction sign-off.
+
+### P4 — Detailed plan
+
+> **Status: written 2026-12-23 and executed under the maintainer's instruction of that date to complete the plan through P7.** It did not get a separate line-by-line approval. Written against mecmcp v0.40.0, the OPNsense 26.7.5 source, and `GET` probes of opnsense-lab on 2026-12-23 (key names and types only).
+
+**Goal:** add the P4 reads, each paged or bounded, with nothing secret able to reach the output.
+
+**Decisions**
+
+- **D1. Allow-list, not redaction, where rows carry secrets.** On 26.7.5 the user search returns `password`, `otp_seed`, `apikeys`, `authorizedkeys` and `scrambled_password`, and the certificate and CA searches return `prv` and `prv_payload`. Those tools build each row with `mecmcp_redact::FieldAllowlist`. A field OPNsense adds later is dropped, not leaked. The VPN report and FRR neighbours do the same.
+- **D2. Config backups fail closed, line by line.** The body and the device's own `diff -u` go through one line redactor: pure markup passes; `<tag>text</tag>` keeps its text only when the tag is not denylisted and the text is not secret-shaped; every other line's content is replaced. No XML dependency is needed.
+- **D3. Process arguments are dropped.** `top -a` prints full command lines, which can hold credentials. Only the executable name is returned.
+- **D4. FRR absent is a clean refusal.** The endpoints answer 404 without os-frr; the tool says the plugin is not installed.
+- **D5. DHCPv6 is its own tool** (`list_opnsense_dhcpv6_leases`), Kea only. ISC DHCPv6 is a 404 on 26.7.5, and Dnsmasq's one lease table is already returned by `list_opnsense_dhcp_leases`.
+- **D6. `list_opnsense_nat_rules` gains `port_forwards` and `npt`,** closing the P3-Task 6 deferral.
+- **D7. The pf state search must be a `POST`.** A `GET` answers HTTP 200 with an empty page, which reads as "no states".
+
+**Common rules.** List tools take `ListArgs` and return `Page`. Tests use `tests/common/mod.rs`. Each secret-bearing read has a test whose fixture holds a unique marker in every secret field and asserts that no marker appears anywhere in the output. Sabotage each such test once.
+
+#### P4-Task A: `tools/diagnostics.rs`, tests in `tests/diagnostics.rs`
+
+| Function (tool) | Behaviour |
+|---|---|
+| `list_pf_states` (`list_opnsense_pf_states`) | `search_page` on `PF_STATES_SEARCH` |
+| `list_arp`, `list_ndp` (`list_opnsense_arp`, `list_opnsense_ndp`) | `search_page` on `ARP_SEARCH`, `NDP_SEARCH` |
+| `pf_statistics` (`get_opnsense_pf_statistics`) | `GET`; require the `info` object |
+| `list_firewall_log` (`list_opnsense_firewall_log`) | refuse `search_phrase`; refuse `offset + limit` over 5000; `GET firewall_log(offset + limit)`; take rows from `offset`; `total` is null; drop `__spec__` and `__digest__` from each row; newest first |
+| `activity` (`get_opnsense_activity`) | `headers`, and `processes` with allow-listed `PID, THR, USERNAME, PRI, NICE, SIZE, RES, STATE, TIME, WCPU, COMMAND`; `COMMAND` cut to the executable (D3). Kernel threads look like `[idle{idle: cpu0}]`: keep the bracketed name |
+| `carp_status` (`get_opnsense_carp_status`) | `POST VIP_STATUS` with `rowCount: -1`; return `vips` and `carp` |
+
+#### P4-Task B: `tools/vpn.rs` and `tools/services.rs`, tests in `tests/vpn.rs`, `tests/services.rs`
+
+| Function (tool) | Behaviour |
+|---|---|
+| `vpn_report` (`get_opnsense_vpn_report`) | `ipsec` (phase 1 rows, each with `children` from phase 2 by `{"id": name}` for connected rows only), `openvpn`, `wireguard`; every row allow-listed; at most 200 rows each, with `total` and `truncated`. A section that fails with 404 is `{"available": false}`; any other error fails the tool |
+| `list_dhcpv6_leases` (`list_opnsense_dhcpv6_leases`) | Kea when `/dhcpv6/general/enabled` is `"1"`, else `Config` error naming Kea |
+| `list_unbound_overrides` (`list_opnsense_unbound_overrides`) | `host_overrides` and `forwards`, side by side, half of `max_bytes` each |
+| `unbound_stats` (`get_opnsense_unbound_stats`) | `GET`; return `data`; a non-`ok` status is an error |
+| `list_frr_bgp_neighbors` (`list_opnsense_frr_bgp_neighbors`) | `response` is an object keyed by peer; each becomes a row with `neighbor`; allow-listed; refuse `search_phrase` |
+| `list_frr_routes` (`list_opnsense_frr_routes`) | `ipv4` and `ipv6`, side by side |
+
+IPsec phase 1 fields: `name, ikeid, phase1desc, connected, version, local-addrs, remote-addrs, local-id, remote-id, local-class, remote-class, install-time, bytes-in, bytes-out, packets-in, packets-out`. Phase 2: `name, reqid, state, mode, protocol, encr-alg, encr-keysize, integ-alg, dh-group, local-ts, remote-ts, remote-host, phase2desc, install-time, rekey-time, life-time, bytes-in, bytes-out, packets-in, packets-out`. OpenVPN: `id, type, description, status, connected_since, common_name, real_address, virtual_address, virtual_ipv6_address, bytes_received, bytes_sent, data_channel_cipher, is_client`. WireGuard: `if, ifname, name, type, status, peer-status, public-key, endpoint, listen-port, allowed-ips, latest-handshake-epoch, latest-handshake-age, transfer-rx, transfer-tx, persistent-keepalive`. BGP: `neighbor, nbrDesc, remoteAs, localAs, nbrExternalLink, nbrInternalLink, hostLocal, hostForeign, portForeign, remoteRouterId, localRouterId, bgpState, bgpTimerUpString, bgpTimerUpMsec, addressFamilyInfo, lastResetDueTo, connectionsEstablished, connectionsDropped`.
+
+#### P4-Task C: `tools/backup.rs` and `tools/identity.rs`, tests in `tests/backup.rs`, `tests/identity.rs`
+
+| Function (tool) | Behaviour |
+|---|---|
+| `validate_backup_id` | `config-` + digits, `.`, `_` + `.xml`, at most 64 bytes; anything else is a `Config` error before any request |
+| `list_config_backups` (`list_opnsense_config_backups`) | refuse `search_phrase`; `items` through `page_slice` |
+| `config_backup` (`get_opnsense_config_backup`) | `BackupArgs { device, backup, offset_line, max_bytes }`; `get_text`; redact (D2); return `lines` from `offset_line`, `total_lines`, `next_offset_line`. An empty body is "no such backup": the device answers an unknown id with HTTP 200 and nothing |
+| `config_backup_diff` (`get_opnsense_config_backup_diff`) | `BackupDiffArgs { device, older, newer, max_bytes }`; unescape HTML entities; redact (D2) after the `+`, `-` or space prefix; keep `@@`, `---`, `+++` lines. The device answers an unknown id and an empty diff the same way, so check both ids against the list first |
+| `cert_expiry_report` (`get_opnsense_cert_expiry_report`) | certificates and CAs; allow-list `uuid, refid, descr, name, commonname, caref, cert_type, key_type, digest, valid_from, valid_to, in_use, refcount`; add `kind`, integer `days_remaining` and `expired` from `valid_to` (Unix seconds); soonest first; unparseable dates sort first with null |
+| `list_users` (`list_opnsense_users`) | allow-list `uuid, uid, name, disabled, scope, expires, comment, descr, email, shell, language, group_memberships, %group_memberships, is_admin, pwd_changed_at, shell_warning`; add booleans `has_otp`, `has_api_keys`, `has_authorized_keys` |
+| `list_groups` (`list_opnsense_groups`) | allow-list `uuid, gid, name, scope, description, priv, %priv, member, %member, source_networks` |
+
+#### P4-Task D: wiring
+
+Register the 19 tools in `server/mod.rs` and `TOOL_NAMES`; `port_forwards` and `npt` in `list_nat_rules`; README, CHANGELOG, OPERATIONS; audit coverage and the redaction-contract test green; `parity-check --phase P4`.
+
+#### P4-Task E: live gate
+
+Install os-frr on opnsense-lab, extend `scripts/live/calls/reads.json`, run every new read, record the results here, and review each read's redaction.
+
 
 ## P5 — Write breadth
 
