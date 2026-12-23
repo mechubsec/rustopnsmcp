@@ -18,8 +18,12 @@ calls already in flight finish on the old clients:
 - the audit file, reopened, if `--audit-log-file` is set (this is what logrotate
   uses).
 
-It does not reload command-line flags, TLS certificate and key
-(`--tls-cert`, `--tls-key`), the HMAC key, or the unit. Those need
+It also reloads the listener TLS certificate and key (`--tls-cert`,
+`--tls-key`): new handshakes get the new pair and open connections stay up. If
+the new pair is unusable the old one keeps serving and
+`listener TLS certificate reload failed` is logged.
+
+It does not reload command-line flags, the HMAC key, or the unit. Those need
 `systemctl restart rustopnsmcp`.
 
 A reload is not all-or-nothing. If `devices.json` fails to parse or its schema
