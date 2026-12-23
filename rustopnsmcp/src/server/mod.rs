@@ -2178,6 +2178,7 @@ mod tests {
             never_attempted: Vec::new(),
             rollback_failures: Vec::new(),
             verification_failure: None,
+            created_uuids: std::collections::HashMap::new(),
         }
     }
 

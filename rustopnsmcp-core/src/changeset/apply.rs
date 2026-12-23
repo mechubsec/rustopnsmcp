@@ -25,6 +25,10 @@ pub struct Outcome {
     pub rollback_failures: Vec<String>,
     /// Why `reconfigure` could not confirm the apply, when it could not.
     pub verification_failure: Option<String>,
+    /// The device-assigned UUID of each create that landed, by mutation
+    /// index, so a later revert can delete it.
+    #[serde(default)]
+    pub created_uuids: std::collections::HashMap<usize, String>,
 }
 
 /// The state of a change set after apply.
@@ -167,6 +171,7 @@ where
             never_attempted: mutations.to_vec(),
             rollback_failures: Vec::new(),
             verification_failure: None,
+            created_uuids: std::collections::HashMap::new(),
         };
     }
 
@@ -288,6 +293,7 @@ where
             never_attempted,
             rollback_failures,
             verification_failure: None,
+            created_uuids: std::collections::HashMap::new(),
         };
     }
 
@@ -305,6 +311,7 @@ where
             never_attempted: Vec::new(),
             rollback_failures: Vec::new(),
             verification_failure: None,
+            created_uuids: std::collections::HashMap::new(),
         };
     };
     match controller.reconfigure(kind).await {
@@ -322,6 +329,7 @@ where
                 never_attempted: Vec::new(),
                 rollback_failures: Vec::new(),
                 verification_failure,
+                created_uuids,
             }
         }
         Err(error) => {
@@ -339,6 +347,7 @@ where
                     never_attempted: Vec::new(),
                     rollback_failures: Vec::new(),
                     verification_failure,
+                    created_uuids: std::collections::HashMap::new(),
                 },
                 Err(rollback_failures) => Outcome {
                     state: State::PartialRollbackFailed,
@@ -348,6 +357,7 @@ where
                     never_attempted: Vec::new(),
                     rollback_failures,
                     verification_failure,
+                    created_uuids,
                 },
             }
         }
@@ -874,5 +884,55 @@ mod tests {
 
         assert_eq!(outcome.state, State::Applied);
         assert!(outcome.verification_failure.is_none());
+    }
+
+    /// A revert after a confirm window needs the UUIDs the creates were given.
+    #[tokio::test]
+    async fn an_applied_outcome_carries_the_uuid_of_each_create() {
+        let controller = MockController::new();
+        controller
+            .apply_results
+            .lock()
+            .unwrap()
+            .extend([Ok(Some("uuid-a".to_owned())), Ok(Some("uuid-b".to_owned()))]);
+        let preimage = Preimage::from_resources(Vec::new());
+        let outcome = apply_sequentially(&controller, &preimage, &two_creates()).await;
+
+        assert_eq!(outcome.state, State::Applied);
+        assert_eq!(
+            outcome.created_uuids.get(&0).map(String::as_str),
+            Some("uuid-a")
+        );
+        assert_eq!(
+            outcome.created_uuids.get(&1).map(String::as_str),
+            Some("uuid-b")
+        );
+    }
+
+    /// A retry after a partial revert must not undo the same mutation twice.
+    #[tokio::test]
+    async fn rollback_remaining_skips_what_an_earlier_pass_undid() {
+        let controller = MockController::new();
+        let preimage = Preimage::from_resources(Vec::new());
+        let created =
+            std::collections::HashMap::from([(0, "uuid-a".to_owned()), (1, "uuid-b".to_owned())]);
+        let mutations = two_creates();
+        let mut done = std::collections::BTreeSet::from([1]);
+
+        super::super::rollback::rollback_remaining(
+            &controller,
+            &preimage,
+            &mutations,
+            &created,
+            &mut done,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            *controller.rollback_log.lock().unwrap(),
+            [mutations[0].preview()]
+        );
+        assert_eq!(done, std::collections::BTreeSet::from([0, 1]));
     }
 }
