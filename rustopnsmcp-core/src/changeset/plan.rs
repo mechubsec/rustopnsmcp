@@ -1,0 +1,158 @@
+//! Planning: the checks that need the device, run once before a change set is
+//! persisted for approval.
+
+use super::fingerprint::whole_collection;
+use super::preimage::{Preimage, ResourceKind, StagedMutation};
+use super::validate::{canonicalize_mutations, flatten_for_write, validate_locally};
+use crate::client::OpnsenseClient;
+use crate::error::OpnsenseError;
+use serde_json::Value;
+
+/// Capture the pre-image and finish the plan.
+///
+/// The caller has already run [`super::check_single_resource_kind`],
+/// [`canonicalize_mutations`] and [`super::check_writable_fields`]. This
+/// then, in order:
+///
+/// 1. captures the pre-image of every updated and deleted resource;
+/// 2. completes each update of a kind other than alias and rule with the
+///    resource's current fields, because those controllers read fields the
+///    caller did not post (a partial VLAN update can rename the device, a
+///    partial VIP update blank the address), so what the approver sees and
+///    the digest binds is exactly what is sent;
+/// 3. refuses any create, update or delete whose resulting or current virtual
+///    IP `mode` is `carp`, which needs a password this server never holds;
+/// 4. refuses a create whose label already names a row of its kind, or that
+///    repeats a label inside the change set, because rollback could otherwise
+///    delete an older object that a lost create answer made look like ours;
+/// 5. canonicalizes the completed bodies again and checks the pre-image
+///    covers every mutation.
+///
+/// # Errors
+///
+/// Returns [`OpnsenseError::WriteRefused`] for a carp VIP or a duplicate
+/// label, the fetch error of any read, and [`OpnsenseError::Malformed`] for a
+/// mutation the pre-image does not cover.
+pub async fn prepare_plan(
+    client: &OpnsenseClient,
+    mut mutations: Vec<StagedMutation>,
+) -> Result<(Vec<StagedMutation>, Preimage), OpnsenseError> {
+    let preimage = Preimage::capture(client, &mutations).await?;
+    complete_updates(&preimage, &mut mutations);
+    refuse_carp(&preimage, &mutations)?;
+    refuse_duplicate_labels(client, &mutations).await?;
+    canonicalize_mutations(&mut mutations);
+    validate_locally(&preimage, &mutations)?;
+    Ok((mutations, preimage))
+}
+
+/// Merge each staged update over the flattened pre-image (D3).
+fn complete_updates(preimage: &Preimage, mutations: &mut [StagedMutation]) {
+    for mutation in mutations {
+        let StagedMutation::Update { kind, uuid, body } = mutation else {
+            continue;
+        };
+        if matches!(kind, ResourceKind::Alias | ResourceKind::Rule) {
+            continue;
+        }
+        let Some(prior) = preimage.get(uuid) else {
+            continue;
+        };
+        let mut completed = flatten_for_write(*kind, &prior);
+        merge_over(&mut completed, body);
+        *body = completed;
+    }
+}
+
+/// Deep-merge `staged` over `base`: objects merge key by key, anything else
+/// is replaced.
+fn merge_over(base: &mut Value, staged: &Value) {
+    let (Some(base_object), Some(staged_object)) = (base.as_object_mut(), staged.as_object())
+    else {
+        *base = staged.clone();
+        return;
+    };
+    for (key, value) in staged_object {
+        match base_object.get_mut(key) {
+            Some(existing) => merge_over(existing, value),
+            None => {
+                base_object.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+/// Refuse a CARP virtual IP in any role (D4).
+fn refuse_carp(preimage: &Preimage, mutations: &[StagedMutation]) -> Result<(), OpnsenseError> {
+    let is_carp = |body: &Value| {
+        body.get("mode")
+            .and_then(Value::as_str)
+            .is_some_and(|mode| mode.eq_ignore_ascii_case("carp"))
+    };
+    for mutation in mutations {
+        if mutation.kind() != ResourceKind::Vip {
+            continue;
+        }
+        let staged_carp = match mutation {
+            StagedMutation::Create { body, .. } | StagedMutation::Update { body, .. } => {
+                is_carp(body)
+            }
+            StagedMutation::Delete { .. } => false,
+        };
+        let current_carp = mutation
+            .resource_uuid()
+            .and_then(|uuid| preimage.get(uuid))
+            .is_some_and(|prior| is_carp(&flatten_for_write(ResourceKind::Vip, &prior)));
+        if staged_carp || current_carp {
+            return Err(OpnsenseError::WriteRefused(format!(
+                "{} touches a CARP virtual IP; CARP needs a password this server never holds, \
+                 so only IP alias and proxy ARP virtual IPs can be changed",
+                mutation.preview()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a create whose label is already taken or repeated (D5).
+async fn refuse_duplicate_labels(
+    client: &OpnsenseClient,
+    mutations: &[StagedMutation],
+) -> Result<(), OpnsenseError> {
+    let mut staged_labels: Vec<(ResourceKind, &str)> = Vec::new();
+    let mut existing: Option<(ResourceKind, Vec<Value>)> = None;
+    for mutation in mutations {
+        let StagedMutation::Create { kind, body } = mutation else {
+            continue;
+        };
+        let spec = kind.spec();
+        let Some(label) = spec.label_of(body) else {
+            continue;
+        };
+        let refuse = |why: &str| {
+            Err(OpnsenseError::WriteRefused(format!(
+                "{} refused: {why}",
+                mutation.preview()
+            )))
+        };
+        if staged_labels.contains(&(*kind, label)) {
+            return refuse("another create in this change set has the same label");
+        }
+        staged_labels.push((*kind, label));
+        // One listing per kind: a change set stages a single kind.
+        if existing.as_ref().is_none_or(|(listed, _)| listed != kind) {
+            existing = Some((*kind, whole_collection(client, spec.search).await?));
+        }
+        let rows = existing
+            .as_ref()
+            .map_or(&[][..], |(_, rows)| rows.as_slice());
+        if !spec.uuids_labelled(rows, label).is_empty() {
+            return refuse(&format!(
+                "a {} with this label already exists; a lost answer could not be told from \
+                 it, and rollback could delete it",
+                kind.noun()
+            ));
+        }
+    }
+    Ok(())
+}
