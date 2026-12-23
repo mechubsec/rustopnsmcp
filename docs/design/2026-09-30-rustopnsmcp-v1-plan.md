@@ -10303,16 +10303,16 @@ The `action_count` key and the `rollback_failures` rendering are as the code bui
 **Gate (spec §4):** each read is live-tested, and its redaction is reviewed.
 
 - [x] P4.1 Write the detailed plan for this phase (writing-plans format) against the code as it stands after the previous gate, append it to this file, and get the reviewer's approval.
-- [ ] P4.2 Diagnostics: `list_opnsense_pf_states`, `list_opnsense_arp`, `list_opnsense_ndp`, `get_opnsense_pf_statistics`, `list_opnsense_firewall_log`, `get_opnsense_activity`. Each `ListArgs`-paged, and firewall-log output bounded by `max_bytes`.
-- [ ] P4.3 VPN report: `get_opnsense_vpn_report` covering IPsec SAs, OpenVPN sessions and WireGuard peers. PSKs and private keys are redacted, with tests using secret-shaped fixture values.
-- [ ] P4.4 `get_opnsense_carp_status` (CARP/HA).
-- [ ] P4.5 DHCP: Kea DHCPv4, Dnsmasq and DHCPv6 leases (`list_opnsense_dhcp_leases` gains backend detection from firmware/service info, or `list_opnsense_dhcpv6_leases`, decided in the P4 plan).
-- [ ] P4.6 Unbound: `list_opnsense_unbound_overrides`, `get_opnsense_unbound_stats`.
-- [ ] P4.7 config.xml backups: `list_opnsense_config_backups`, `get_opnsense_config_backup` (the spec §3.1 example name), and a backup diff (`get_opnsense_config_backup_diff`). The backup body is redacted (user hashes, keys, PSKs).
-- [ ] P4.8 Trust: `get_opnsense_cert_expiry_report` (subjects, issuers, not-after; never a private key).
-- [ ] P4.9 Read-only users and groups: `list_opnsense_users`, `list_opnsense_groups` (password hashes and API keys redacted, with pinning tests).
-- [ ] P4.10 os-frr read-only routing diagnostics, the one plugin in v1.0 scope (spec §1): `list_opnsense_frr_bgp_neighbors`, `list_opnsense_frr_routes`, refused cleanly when the plugin is absent.
-- [ ] P4.11 Pagination (`limit`/`offset`/`max_bytes`) and the redaction-contract sentence on every new list tool. `every_tool_description_states_the_redaction_contract` and `scripts/parity-check.sh --phase P4` must stay green.
+- [x] P4.2 Diagnostics: `list_opnsense_pf_states`, `list_opnsense_arp`, `list_opnsense_ndp`, `get_opnsense_pf_statistics`, `list_opnsense_firewall_log`, `get_opnsense_activity`. Each `ListArgs`-paged, and firewall-log output bounded by `max_bytes`.
+- [x] P4.3 VPN report: `get_opnsense_vpn_report` covering IPsec SAs, OpenVPN sessions and WireGuard peers. PSKs and private keys are redacted, with tests using secret-shaped fixture values.
+- [x] P4.4 `get_opnsense_carp_status` (CARP/HA).
+- [x] P4.5 DHCP: Kea DHCPv4, Dnsmasq and DHCPv6 leases (`list_opnsense_dhcp_leases` gains backend detection from firmware/service info, or `list_opnsense_dhcpv6_leases`, decided in the P4 plan).
+- [x] P4.6 Unbound: `list_opnsense_unbound_overrides`, `get_opnsense_unbound_stats`.
+- [x] P4.7 config.xml backups: `list_opnsense_config_backups`, `get_opnsense_config_backup` (the spec §3.1 example name), and a backup diff (`get_opnsense_config_backup_diff`). The backup body is redacted (user hashes, keys, PSKs).
+- [x] P4.8 Trust: `get_opnsense_cert_expiry_report` (subjects, issuers, not-after; never a private key).
+- [x] P4.9 Read-only users and groups: `list_opnsense_users`, `list_opnsense_groups` (password hashes and API keys redacted, with pinning tests).
+- [x] P4.10 os-frr read-only routing diagnostics, the one plugin in v1.0 scope (spec §1): `list_opnsense_frr_bgp_neighbors`, `list_opnsense_frr_routes`, refused cleanly when the plugin is absent.
+- [x] P4.11 Pagination (`limit`/`offset`/`max_bytes`) and the redaction-contract sentence on every new list tool. `every_tool_description_states_the_redaction_contract` and `scripts/parity-check.sh --phase P4` must stay green.
 - [ ] P4.12 Gate evidence: a live run of each new read on opnsense-lab, and the security reviewer's per-read redaction sign-off.
 
 ### P4 — Detailed plan
@@ -10376,6 +10376,14 @@ Register the 19 tools in `server/mod.rs` and `TOOL_NAMES`; `port_forwards` and `
 #### P4-Task E: live gate
 
 Install os-frr on opnsense-lab, extend `scripts/live/calls/reads.json`, run every new read, record the results here, and review each read's redaction.
+
+**Results, 2026-12-23, `test-labmode-opns` against opnsense-lab (26.7.5):**
+
+- os-frr was installed through `POST /api/core/firmware/install/os-frr` (it upgraded `pkg` first). It is not in the `baseline-seeded` snapshot, so a rollback removes it.
+- All 37 calls in `scripts/live/calls/reads.json` pass. The first run failed one: the shared redactor masked `has_api_keys` and would have masked `pwd_changed_at` by name. The flag is now `has_api_access`, the timestamp is dropped, and a test checks every user and certificate field name.
+- Redaction: the output of 13 tools (every line of the newest backup, every adjacent backup diff, users, groups, certificates, activity, VPN, CARP, pf counters, Unbound, FRR, NAT, firewall log; 308 KB) was compared on the dev host with the 10 distinct secret values in the three newest real backups (`password`, `apikeys`, `authorizedkeys`, `crt`, `prv`, `user_apitoken`). None appeared. A control value (the hostname) was found, so the comparison works.
+- Not proven live, because the lab has none: rows for IPsec, OpenVPN, WireGuard, CARP, BGP neighbours, FRR routes, DHCPv6 leases, Unbound overrides and NPT. Those shapes rest on the OPNsense source and mock tests.
+- Still open: the security reviewer's per-read sign-off (P4.12).
 
 
 ## P5 — Write breadth
