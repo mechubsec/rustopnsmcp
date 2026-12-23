@@ -76,5 +76,5 @@ restore the code. A green run says nothing about a change the test cannot see.
   belongs in the override; keep the override example a superset of the stock
   flags (`packaging/tests/unit-contract.sh` checks it).
 - **Documentation is code.** Run every command you document.
-- Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`
-  when an agent made them, and stay small enough to review in one sitting.
+- Commits made by an agent end with the `Co-Authored-By:` line the session provides,
+  and stay small enough to review in one sitting.
