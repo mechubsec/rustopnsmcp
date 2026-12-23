@@ -22,6 +22,20 @@ pub const SYSTEM_TIME: &str = "/api/diagnostics/system/systemTime";
 /// Firmware and installed-version status. Module `core`, controller `firmware`.
 pub const FIRMWARE_STATUS: &str = "/api/core/firmware/status";
 
+/// Whether a firmware job holds the lock: `{"status": "ready" | "busy"}` (GET).
+pub const FIRMWARE_RUNNING: &str = "/api/core/firmware/running";
+/// The last firmware job: `status` (`running`, `done`, `reboot`, `error`) and
+/// its `log` (GET).
+pub const FIRMWARE_UPGRADE_STATUS: &str = "/api/core/firmware/upgradestatus";
+/// Start an update check (POST). Answers `status` and `msg_uuid`.
+pub const FIRMWARE_CHECK: &str = "/api/core/firmware/check";
+/// Start a minor update job (POST). Answers `status` and `msg_uuid`.
+pub const FIRMWARE_UPDATE: &str = "/api/core/firmware/update";
+/// Start a major upgrade job (POST). Answers `status` and `msg_uuid`.
+pub const FIRMWARE_UPGRADE: &str = "/api/core/firmware/upgrade";
+/// Reboot the device (POST). Answers `status` and `msg_uuid`.
+pub const FIRMWARE_REBOOT: &str = "/api/core/firmware/reboot";
+
 /// Interface overview. Module `interfaces`, controller `overview`.
 pub const INTERFACES_OVERVIEW: &str = "/api/interfaces/overview/interfacesInfo";
 
@@ -129,6 +143,14 @@ pub fn config_backup_download(backup: &str) -> String {
     format!("/api/core/backup/download/this/{backup}")
 }
 
+/// Restore one backup over config.xml (POST). Answers `{"status": "reverted"}`;
+/// `not_found` or `failed` otherwise. `backup` must already have passed
+/// `crate::tools::backup::validate_backup_id`, since it is interpolated.
+#[must_use]
+pub fn config_backup_revert(backup: &str) -> String {
+    format!("/api/core/backup/revertBackup/{backup}")
+}
+
 /// `diff -u` from `older` to `newer`, HTML-escaped lines under `items`. Both
 /// ids must already have passed `crate::tools::backup::validate_backup_id`.
 #[must_use]
@@ -159,6 +181,14 @@ pub const DNSMASQ_HOSTS_SEARCH: &str = "/api/dnsmasq/settings/search_host";
 
 /// Outbound NAT settings: `filter.general.snat_mode` (GET).
 pub const SOURCE_NAT_SETTINGS: &str = "/api/firewall/source_nat/get";
+
+/// IDS settings; `ids.general.enabled` is `"1"` when IDS is on (GET).
+pub const IDS_SETTINGS_GET: &str = "/api/ids/settings/get";
+/// IDS installable rulesets as a search envelope (GET answers every row).
+pub const IDS_RULESETS: &str = "/api/ids/settings/listRulesets";
+/// Start the IDS rule download detached (POST). The `1` makes it detach; the
+/// answer's `status` is the job's UUID.
+pub const IDS_UPDATE_RULES: &str = "/api/ids/service/updateRules/1";
 
 /// Default page size for `search_*` endpoints when a tool call omits one.
 pub const DEFAULT_ROW_COUNT: u32 = 200;

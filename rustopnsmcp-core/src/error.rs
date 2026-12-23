@@ -38,6 +38,12 @@ pub enum OpnsenseError {
     #[error("write refused: {0}")]
     WriteRefused(String),
 
+    /// A direct write left this process and its answer was lost or unreadable,
+    /// so whether the device acted is not known. Never retry on this: read the
+    /// device's state first.
+    #[error("outcome unknown: {0}; plan again to read the device's state before retrying")]
+    OutcomeUnknown(String),
+
     /// Transport, TLS, timeout, or rate-limit failure from `mecmcp-http`.
     ///
     /// The underlying error is classified and rendered without URLs, because
@@ -91,6 +97,7 @@ impl OpnsenseError {
                 | mecmcp_http::HttpError::ResponseTooLarge { .. },
             ) => true,
             Self::Upstream { status, .. } => matches!(status, 502..=504),
+            Self::OutcomeUnknown(_) => true,
             _ => false,
         }
     }
@@ -266,6 +273,7 @@ mod tests {
         for error in indeterminate {
             assert!(error.is_indeterminate(), "{error}");
         }
+        assert!(OpnsenseError::OutcomeUnknown("x".to_owned()).is_indeterminate());
     }
 
     /// A connect failure never left this process, and a definite device
