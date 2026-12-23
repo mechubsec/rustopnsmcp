@@ -118,6 +118,11 @@ async fn firewall_log_refuses_search_phrase_and_the_1000_bound_before_any_reques
         .unwrap();
     assert_eq!(out["rows"].as_array().unwrap().len(), 200);
     assert!(out["next_offset"].is_null(), "no page past the 1000th");
+    let uneven = args(json!({"limit": 300, "offset": 600}));
+    let out = diagnostics::list_firewall_log(&full.client, &uneven)
+        .await
+        .unwrap();
+    assert!(out["next_offset"].is_null(), "offset 900 would be refused");
 }
 
 #[tokio::test]

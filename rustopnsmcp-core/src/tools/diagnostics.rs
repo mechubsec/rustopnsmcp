@@ -101,7 +101,7 @@ pub async fn list_firewall_log(
         rows.push(entry);
     }
     let mut result = page_from(rows, None, &page);
-    if end >= MAX_LOG_ROWS {
+    if end.saturating_add(page.limit) > MAX_LOG_ROWS {
         result.next_offset = None;
     }
     to_json(&result)
