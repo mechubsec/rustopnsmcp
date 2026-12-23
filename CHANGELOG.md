@@ -69,7 +69,8 @@ has been released yet, so everything is under Unreleased.
   Silicon pulls a native image instead of failing with `no matching manifest`
   (mechubsec/rustjunosmcp#648). Each platform builds on its own native runner.
 - All tool output goes through `mecmcp-redact`.
-- A single `mecmcp` pin is enforced in CI; the pin is now `v0.30.1`.
+- A single `mecmcp` pin is enforced in CI; the pin is now `v0.40.0`, and
+  `--lab-mode` is the flag shared by every mecmcp server.
 - Startup refusals converge on the shared validator's exit helper.
 - `BUILD-INFO` keeps `git_commit` a bare SHA and records a dirty tree in
   `git_dirty`.

@@ -19,15 +19,9 @@ pub struct OpnsCli {
     #[command(flatten)]
     pub common: mecmcp_runtime::cli::Cli,
 
-    /// Run without two-person control for change-set approval.
-    ///
-    /// For a single-operator lab. No approver is invented: a waived change
-    /// set records `approver: null` with a lab-mode waiver, so it stays
-    /// distinguishable from one a second person reviewed.
-    ///
-    /// Spelled identically on every mecmcp server.
-    #[arg(long = "lab-mode")]
-    pub lab_mode: bool,
+    /// `--lab-mode`, shared across mecmcp servers.
+    #[command(flatten)]
+    pub lab: mecmcp_runtime::cli::LabModeArgs,
 
     /// Absolute path to the change-set and operation state file.
     ///
@@ -99,7 +93,7 @@ impl OpnsCli {
     /// Whether lab mode is enabled.
     #[must_use]
     pub fn lab_mode(&self) -> bool {
-        self.lab_mode
+        self.lab.lab_mode
     }
 }
 

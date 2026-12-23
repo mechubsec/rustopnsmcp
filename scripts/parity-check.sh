@@ -50,11 +50,13 @@ tool_names() {
 }
 packaging_files() {
   # Fixtures and dated bench-run snapshots are regenerated/added on every run
-  # of their respective tools and carry no parity signal; excluded the same
+  # of their respective tools and carry no parity signal, and scripts/catalog/
+  # is rustjunosmcp's Junos YANG catalog generator; excluded the same
   # way so the gate does not need a new allowlist line each time one lands.
   git -C "$1" ls-files --cached --others --exclude-standard packaging scripts .github/workflows \
     | grep -v '^packaging/tests/fixtures/' \
     | grep -v '^scripts/bench/results/' \
+    | grep -v '^scripts/catalog/' \
     | sed -E 's/rust-junosmcp|rustopnsmcp/SVC/g' | sort -u
 }
 unit_paths() {
