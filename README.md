@@ -54,7 +54,7 @@ Limits, stated plainly:
 | Group | Tools |
 |---|---|
 | Fleet | `get_device_list`, `gather_device_facts`, `opnsmcp_status`, `add_device`, `reload_devices` |
-| Reads | `get_opnsense_system_status`, `get_opnsense_firmware_status`, `list_opnsense_interfaces`, `list_opnsense_firewall_rules`, `list_opnsense_aliases`, `get_opnsense_feed_status`, `list_opnsense_nat_rules`, `list_opnsense_routes`, `list_opnsense_gateways`, `list_opnsense_dhcp_leases` |
+| Reads | `get_opnsense_system_status`, `get_opnsense_firmware_status`, `list_opnsense_interfaces`, `list_opnsense_firewall_rules`, `list_opnsense_aliases`, `get_opnsense_feed_status`, `list_opnsense_nat_rules`, `list_opnsense_routes`, `list_opnsense_vlans`, `list_opnsense_virtual_ips`, `list_opnsense_dhcp_hosts`, `list_opnsense_gateways`, `list_opnsense_dhcp_leases` |
 | Diagnostics | `list_opnsense_pf_states`, `list_opnsense_arp`, `list_opnsense_ndp`, `get_opnsense_pf_statistics`, `list_opnsense_firewall_log`, `get_opnsense_activity`, `get_opnsense_carp_status` |
 | VPN, DHCP, DNS, routing | `get_opnsense_vpn_report`, `list_opnsense_dhcpv6_leases`, `list_opnsense_unbound_overrides`, `get_opnsense_unbound_stats`, `list_opnsense_frr_bgp_neighbors`, `list_opnsense_frr_routes` |
 | Backups, certificates, accounts | `list_opnsense_config_backups`, `get_opnsense_config_backup`, `get_opnsense_config_backup_diff`, `get_opnsense_cert_expiry_report`, `list_opnsense_users`, `list_opnsense_groups` |

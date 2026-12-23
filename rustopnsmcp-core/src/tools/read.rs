@@ -493,6 +493,50 @@ pub async fn list_routes(
     to_json(&search_page(client, endpoints::ROUTES_SEARCH, args, &page).await?)
 }
 
+/// `list_opnsense_vlans`: VLANs, one page.
+///
+/// # Errors
+/// As [`list_firewall_rules`].
+pub async fn list_vlans(
+    client: &OpnsenseClient,
+    args: &ListArgs,
+) -> Result<serde_json::Value, OpnsenseError> {
+    let page = page_request(args)?;
+    to_json(&search_page(client, endpoints::VLAN_SEARCH, args, &page).await?)
+}
+
+/// `list_opnsense_virtual_ips`: virtual IPs, one page, without the CARP
+/// password.
+///
+/// # Errors
+/// As [`list_firewall_rules`].
+pub async fn list_virtual_ips(
+    client: &OpnsenseClient,
+    args: &ListArgs,
+) -> Result<serde_json::Value, OpnsenseError> {
+    let page = page_request(args)?;
+    let project = |row: &serde_json::Value| {
+        let mut shown = row.clone();
+        if let Some(fields) = shown.as_object_mut() {
+            fields.remove("password");
+        }
+        shown
+    };
+    to_json(&search_visible(client, endpoints::VIP_SEARCH, args, &page, project).await?)
+}
+
+/// `list_opnsense_dhcp_hosts`: Dnsmasq hosts and DHCP reservations, one page.
+///
+/// # Errors
+/// As [`list_firewall_rules`].
+pub async fn list_dhcp_hosts(
+    client: &OpnsenseClient,
+    args: &ListArgs,
+) -> Result<serde_json::Value, OpnsenseError> {
+    let page = page_request(args)?;
+    to_json(&search_page(client, endpoints::DNSMASQ_HOSTS_SEARCH, args, &page).await?)
+}
+
 /// Which DHCPv4 service answers lease queries on a device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DhcpBackend {

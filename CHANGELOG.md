@@ -24,6 +24,8 @@ has been released yet, so everything is under Unreleased.
 - Change sets for port forwards, outbound, 1:1 and NPTv6 NAT, static routes,
   VLANs, virtual IPs (not CARP) and Dnsmasq hosts. The fingerprint covers every
   kind. Fingerprints and plans from an earlier build must be taken again.
+- `list_opnsense_vlans`, `list_opnsense_virtual_ips` and
+  `list_opnsense_dhcp_hosts`; an apply returns the UUIDs it created.
 - A write policy in `devices.json`. **A device without one refuses every change
   set**; see Write policy in `docs/OPERATIONS.md`.
 - A confirm window for filter-rule applies (`confirm_timeout_mins`,

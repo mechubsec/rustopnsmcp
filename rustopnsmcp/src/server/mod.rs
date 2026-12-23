@@ -863,6 +863,86 @@ impl OpnsenseServer {
     }
 
     #[tool(
+        name = "list_opnsense_vlans",
+        description = "OPNsense VLANs, optionally filtered by search_phrase. \
+                       One page per call: limit (1-1000, default 200), offset (a multiple of \
+                       limit), and max_bytes (1024-507904) bound the result; next_offset is \
+                       null on the last page. \
+                       Output is redacted: values matching known secret patterns (API keys \
+                       and secrets, pre-shared keys, private keys, certificates, password \
+                       hashes) are replaced before being returned, and device-sourced \
+                       content is marked as untrusted."
+    )]
+    async fn list_opnsense_vlans(
+        &self,
+        Parameters(args): Parameters<read::ListArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let device = args.device.clone();
+        self.read_device(
+            &context,
+            "list_opnsense_vlans",
+            &device,
+            move |client| async move { read::list_vlans(&client, &args).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "list_opnsense_virtual_ips",
+        description = "OPNsense virtual IPs (IP alias, CARP, proxy ARP), without the CARP \
+                       password, optionally filtered by search_phrase. \
+                       One page per call: limit (1-1000, default 200), offset (a multiple of \
+                       limit), and max_bytes (1024-507904) bound the result; next_offset is \
+                       null on the last page. \
+                       Output is redacted: values matching known secret patterns (API keys \
+                       and secrets, pre-shared keys, private keys, certificates, password \
+                       hashes) are replaced before being returned, and device-sourced \
+                       content is marked as untrusted."
+    )]
+    async fn list_opnsense_virtual_ips(
+        &self,
+        Parameters(args): Parameters<read::ListArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let device = args.device.clone();
+        self.read_device(
+            &context,
+            "list_opnsense_virtual_ips",
+            &device,
+            move |client| async move { read::list_virtual_ips(&client, &args).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "list_opnsense_dhcp_hosts",
+        description = "OPNsense Dnsmasq hosts and DHCP reservations, optionally filtered by \
+                       search_phrase. \
+                       One page per call: limit (1-1000, default 200), offset (a multiple of \
+                       limit), and max_bytes (1024-507904) bound the result; next_offset is \
+                       null on the last page. \
+                       Output is redacted: values matching known secret patterns (API keys \
+                       and secrets, pre-shared keys, private keys, certificates, password \
+                       hashes) are replaced before being returned, and device-sourced \
+                       content is marked as untrusted."
+    )]
+    async fn list_opnsense_dhcp_hosts(
+        &self,
+        Parameters(args): Parameters<read::ListArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let device = args.device.clone();
+        self.read_device(
+            &context,
+            "list_opnsense_dhcp_hosts",
+            &device,
+            move |client| async move { read::list_dhcp_hosts(&client, &args).await },
+        )
+        .await
+    }
+
+    #[tool(
         name = "list_opnsense_dhcp_leases",
         description = "OPNsense DHCPv4 leases, optionally filtered by search_phrase. From the \
                        enabled DHCPv4 backend (Dnsmasq or Kea; legacy ISC when neither is \
@@ -1850,6 +1930,10 @@ impl OpnsenseServer {
             "rollback_failures": outcome.rollback_failures,
             "verification_failure": outcome.verification_failure,
         });
+        if succeeded && !outcome.created_uuids.is_empty() {
+            let created: BTreeMap<_, _> = outcome.created_uuids.iter().collect();
+            result["created_uuids"] = created.values().copied().cloned().collect();
+        }
         if let (Some(body), serde_json::Value::Object(extra)) = (result.as_object_mut(), extra) {
             body.extend(extra.into_iter().filter(|(_, value)| !value.is_null()));
         }
@@ -2350,6 +2434,9 @@ mod tests {
         "get_opnsense_feed_status",
         "list_opnsense_nat_rules",
         "list_opnsense_routes",
+        "list_opnsense_vlans",
+        "list_opnsense_virtual_ips",
+        "list_opnsense_dhcp_hosts",
         "list_opnsense_dhcp_leases",
         "list_opnsense_pf_states",
         "list_opnsense_arp",

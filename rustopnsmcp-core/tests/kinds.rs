@@ -11,6 +11,7 @@ use rustopnsmcp_core::changeset::{
     ControllerOps, FeedOrigins, Preimage, Reconciled, ResourceKind, StagedMutation, State,
     apply_sequentially, check_writable_fields, config_fingerprint, flatten_for_write, prepare_plan,
 };
+use rustopnsmcp_core::tools::read::list_virtual_ips;
 use serde_json::{Value, json};
 
 const UUID: &str = "11111111-1111-4111-8111-111111111111";
@@ -943,4 +944,17 @@ async fn outbound_nat_is_refused_while_the_device_hides_manual_rules() {
         let planned = prepare_plan(&device.client, create()).await;
         assert_eq!(planned.is_ok(), allowed, "{mode}: {planned:?}");
     }
+}
+
+#[tokio::test]
+async fn a_virtual_ip_listing_never_shows_or_matches_the_carp_password() {
+    let vip = json!([{"uuid": "v-1", "descr": "gw", "mode": "carp", "password": "MARKCARP"}]);
+    let device = common::mock(vec![(ResourceKind::Vip.spec().search, envelope(vip))]).await;
+    let mut args = common::list_args();
+    let listed = list_virtual_ips(&device.client, &args).await.unwrap();
+    assert_eq!(listed["rows"][0]["descr"], "gw");
+    assert!(listed["rows"][0].get("password").is_none());
+    args.search_phrase = Some("MARKCARP".to_owned());
+    let found = list_virtual_ips(&device.client, &args).await.unwrap();
+    assert_eq!(found["total"], 0);
 }
