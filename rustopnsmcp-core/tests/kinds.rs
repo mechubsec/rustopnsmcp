@@ -553,6 +553,21 @@ async fn the_fingerprint_changes_with_any_single_collection_and_only_then() {
     }
 }
 
+/// The fingerprint is a plain hash callers see. If it covered a password,
+/// guesses could be tested against it offline.
+#[tokio::test]
+async fn the_fingerprint_does_not_cover_passwords() {
+    for kind in [ResourceKind::Vip, ResourceKind::Alias] {
+        let mut fingerprints = std::collections::BTreeSet::new();
+        for password in [PASSWORD_MARKER, "another"] {
+            let row = json!({"uuid": UUID, "name": "a", "password": password});
+            let device = fingerprint_device(Some((kind, row))).await;
+            fingerprints.insert(config_fingerprint(&device.client).await.unwrap());
+        }
+        assert_eq!(fingerprints.len(), 1, "{kind:?}");
+    }
+}
+
 #[tokio::test]
 async fn the_fingerprint_refuses_a_partial_or_unsized_listing_of_a_new_kind() {
     let search = ResourceKind::Vlan.spec().search;

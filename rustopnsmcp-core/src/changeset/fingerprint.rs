@@ -62,9 +62,10 @@ pub async fn config_fingerprint(client: &OpnsenseClient) -> Result<String, Opnse
 /// response with no `total` at all is refused rather than treated as
 /// complete, since a partial read could otherwise look complete.
 ///
-/// The rows are for hashing and for label lookups in memory only: a CARP
-/// virtual IP's row carries its password, so they must never be returned or
-/// stored.
+/// `password` is dropped from every row (a CARP virtual IP's, an alias feed's).
+/// The fingerprint is a plain hash that callers see, so covering a password
+/// would let them test guesses offline. A password change is therefore not
+/// drift.
 pub(crate) async fn whole_collection(
     client: &OpnsenseClient,
     path: &str,
@@ -88,7 +89,13 @@ pub(crate) async fn whole_collection(
             parsed.rows.len()
         )));
     }
-    Ok(parsed.rows)
+    let mut rows = parsed.rows;
+    for row in &mut rows {
+        if let Some(fields) = row.as_object_mut() {
+            fields.remove("password");
+        }
+    }
+    Ok(rows)
 }
 
 /// The canonical fingerprint of named collections of rows.

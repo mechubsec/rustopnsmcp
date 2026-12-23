@@ -788,10 +788,14 @@ async fn the_config_fingerprint_covers_every_kind() {
         .iter()
         .map(|kind| {
             let spec = kind.spec();
-            let rows = routes[spec.search]["rows"]
+            let mut rows = routes[spec.search]["rows"]
                 .as_array()
                 .expect("rows")
                 .clone();
+            // Every field but the password, which callers could guess offline.
+            for row in &mut rows {
+                row.as_object_mut().expect("row").remove("password");
+            }
             (spec.collection, rows)
         })
         .collect();
