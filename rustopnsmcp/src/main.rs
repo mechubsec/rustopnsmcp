@@ -107,13 +107,7 @@ async fn main() -> Result<()> {
     let direct_commit = mecmcp_audit::DirectCommitPolicy::new(cli.allow_direct_commit);
     direct_commit.log_startup("rustopnsmcp");
 
-    if cli.lab_mode() {
-        tracing::warn!(
-            target: "audit",
-            "lab mode is enabled: change sets may be approved by their own creator, \
-             recorded as a waiver rather than a genuine two-person approval"
-        );
-    }
+    cli.lab.warn_if_enabled("rustopnsmcp");
     if cli.state_file.is_none() {
         tracing::warn!(
             target: "audit",

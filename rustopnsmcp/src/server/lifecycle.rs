@@ -61,7 +61,7 @@ pub(crate) async fn ensure_no_pending(
 
 /// Persist a new, complete change set; under lab mode, waive its approval.
 ///
-/// The waiver is `ChangesetCoordinator::waive_approval`, which records
+/// The waiver is `ChangesetCoordinator::waive_if_lab_mode`, which records
 /// `approver: None` and a lab-mode `WaiverRecord`. No approver is invented.
 ///
 /// # Errors
@@ -78,7 +78,7 @@ pub(crate) async fn finish_creation(
         record.digest.clone(),
     );
     coordinator
-        .insert_change_set(record.clone())
+        .insert_change_set(record)
         .await
         .map_err(|error| {
             format!(
@@ -87,11 +87,8 @@ pub(crate) async fn finish_creation(
                 error.message()
             )
         })?;
-    if !coordinator.lab_mode() {
-        return Ok(ChangeSetOutput::from(record));
-    }
     coordinator
-        .waive_approval(id, device, owner, digest)
+        .waive_if_lab_mode(id, device, owner, digest)
         .await
         .map_err(|error| {
             format!(
