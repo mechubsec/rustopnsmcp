@@ -56,6 +56,7 @@ file|only-junos|packaging/tests/distribution-smoke.sh|never|rustopnsmcp supports
 file|only-junos|scripts/test-lxc-distributions.sh|never|rustopnsmcp supports Debian 13 LXC only (mecmcp PACKAGING.md §2)
 file|only-junos|packaging/tests/token-migration-guard.sh|never|rustopnsmcp never had an /etc token store to migrate from
 file|only-junos|scripts/scan-known-hosts.sh|never|SSH host keys; OPNsense uses TLS
+file|only-opns|.gstack-redact-allowlist|never|the synthetic login URL a config-backup redaction test uses; read by the pre-push secret scan
 file|only-opns|packaging/examples/README.md|never|example inventory docs; rustjunosmcp keeps devices-template.json at the repo root
 file|only-opns|packaging/examples/devices.example.json|never|example inventory; rustjunosmcp keeps devices-template.json at the repo root
 file|only-opns|packaging/systemd/SVC.sysusers|never|mecmcp FILESYSTEM-LAYOUT.md requires sysusers; rustjunosmcp predates the requirement
