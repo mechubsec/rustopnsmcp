@@ -26,6 +26,9 @@ pub const VOLATILE_FIELDS: &[&str] = &[
     "out_block_b",
     "out_pass_p",
     "out_pass_b",
+    // Who last saved the record and when (`JsonAuditField` in 26.7.5, on
+    // filter and NAT rules). Every write renews it, a rollback included.
+    "audit",
 ];
 
 /// The fingerprint of the governed configuration on `client`'s device: every
@@ -230,6 +233,17 @@ mod tests {
                 "{field} is a live counter"
             );
         }
+    }
+
+    /// Live 26.7.5: restoring a port forward renews its `audit` stamp, so a
+    /// complete rollback would otherwise read as a changed configuration.
+    #[test]
+    fn who_last_saved_a_rule_does_not_change_the_fingerprint() {
+        let saved_at = |time: &str| {
+            let row = serde_json::json!({"uuid": "u1", "descr": "a", "audit": {"updated": time}});
+            fingerprint_collections(&[("port_forwards", &[row])]).unwrap()
+        };
+        assert_eq!(saved_at("1"), saved_at("2"));
     }
 
     #[test]
