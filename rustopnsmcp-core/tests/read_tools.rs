@@ -323,6 +323,18 @@ fn default_routes() -> HashMap<String, serde_json::Value> {
             serde_json::json!({"rows": [], "total": 0}),
         ),
         (ep::ROUTES_SEARCH.to_owned(), fixture("routes")),
+        (
+            ep::VLAN_SEARCH.to_owned(),
+            serde_json::json!({"rows": [{"uuid": "vlan-1", "descr": "lab"}], "total": 1}),
+        ),
+        (
+            ep::VIP_SEARCH.to_owned(),
+            serde_json::json!({"rows": [{"uuid": "vip-1", "descr": "lab"}], "total": 1}),
+        ),
+        (
+            ep::DNSMASQ_HOSTS_SEARCH.to_owned(),
+            serde_json::json!({"rows": [], "total": 0}),
+        ),
         (ep::DHCP_LEASES_SEARCH.to_owned(), fixture("dhcp_leases")),
     ])
 }
@@ -767,19 +779,29 @@ async fn a_redirect_response_is_an_upstream_error() {
 }
 
 #[tokio::test]
-async fn the_config_fingerprint_covers_aliases_and_rules() {
-    use rustopnsmcp_core::changeset::{config_fingerprint, fingerprint_collections};
-    let fixture = rustopnsmcp_core::testing::fixture;
-    let client = client_against(default_routes()).await;
+async fn the_config_fingerprint_covers_every_kind() {
+    use rustopnsmcp_core::changeset::{ResourceKind, config_fingerprint, fingerprint_collections};
+    let routes = default_routes();
+    let client = client_against(routes.clone()).await;
     let live = config_fingerprint(&client).await.expect("fingerprint");
-    let aliases = fixture("aliases")["rows"].as_array().expect("rows").clone();
-    let rules = fixture("firewall_rules")["rows"]
-        .as_array()
-        .expect("rows")
-        .clone();
+    let listings: Vec<(&str, Vec<serde_json::Value>)> = ResourceKind::ALL
+        .iter()
+        .map(|kind| {
+            let spec = kind.spec();
+            let rows = routes[spec.search]["rows"]
+                .as_array()
+                .expect("rows")
+                .clone();
+            (spec.collection, rows)
+        })
+        .collect();
+    let collections: Vec<(&str, &[serde_json::Value])> = listings
+        .iter()
+        .map(|(name, rows)| (*name, rows.as_slice()))
+        .collect();
     assert_eq!(
         live,
-        fingerprint_collections(&aliases, &rules).expect("fingerprint")
+        fingerprint_collections(&collections).expect("fingerprint")
     );
 }
 
@@ -828,7 +850,10 @@ async fn preimage_matches_ignores_live_counters_but_not_configuration() {
     let live_with = |enabled: &str, eval_nomatch: &str| {
         let mut routes = default_routes();
         routes.insert(
-            rustopnsmcp_core::endpoints::aliases_get_item("11111111-1111-4111-8111-111111111111"),
+            format!(
+                "{}/11111111-1111-4111-8111-111111111111",
+                ResourceKind::Alias.spec().get
+            ),
             serde_json::json!({ "alias": { "name": "a", "enabled": enabled, "eval_nomatch": eval_nomatch } }),
         );
         routes

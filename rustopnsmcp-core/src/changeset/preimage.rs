@@ -13,41 +13,36 @@ use serde_json::Value;
 
 /// Which OPNsense resource controller a staged mutation targets.
 ///
-/// A change set may stage mutations against exactly one kind: `reconfigure`
-/// for aliases and `apply` for filter rules are separate device-side commits,
-/// and mixing kinds in one change set would need both to run together for the
-/// batch to be fully loaded — see
+/// A change set may stage mutations against exactly one kind: each kind's
+/// commit (`reconfigure`, `apply`) is a separate device-side call, and mixing
+/// kinds in one change set would need several to run together for the batch
+/// to be fully loaded. What each kind is lives in [`crate::changeset::KindSpec`]; see
 /// [`crate::changeset::validate::check_single_resource_kind`].
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum ResourceKind {
-    /// A firewall alias, governed by phase 2a.
+    /// A firewall alias.
     Alias,
-    /// A firewall filter rule, governed by phase 2b.
+    /// A firewall filter rule.
     Rule,
-}
-
-impl ResourceKind {
-    /// The noun this kind uses in previews and error messages.
-    #[must_use]
-    pub const fn noun(self) -> &'static str {
-        match self {
-            Self::Alias => "alias",
-            Self::Rule => "firewall rule",
-        }
-    }
-
-    /// The name of the device-side call that loads staged writes from
-    /// `config.xml` into the live `pf` tables/ruleset for this kind.
-    #[must_use]
-    pub const fn commit_verb(self) -> &'static str {
-        match self {
-            Self::Alias => "reconfigure",
-            Self::Rule => "apply",
-        }
-    }
+    /// A destination NAT (port forward) rule.
+    PortForward,
+    /// An outbound (source) NAT rule.
+    OutboundNat,
+    /// A 1:1 NAT rule.
+    OneToOneNat,
+    /// An NPTv6 rule.
+    Npt,
+    /// A static route.
+    Route,
+    /// A VLAN.
+    Vlan,
+    /// A virtual IP (never CARP; see [`crate::changeset::prepare_plan`]).
+    Vip,
+    /// A Dnsmasq DHCP host.
+    DhcpHost,
 }
 
 /// Whether `live` is the configuration `recorded` captured, ignoring live counters.
@@ -128,7 +123,7 @@ impl Preimage {
     }
 }
 
-/// A planned mutation against one firewall alias or filter rule.
+/// A planned mutation against one governed resource.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case")]
 pub enum StagedMutation {
@@ -212,11 +207,7 @@ impl StagedMutation {
     pub fn preview(&self) -> String {
         match self {
             Self::Create { kind, body } => {
-                let name = body
-                    .get("name")
-                    .or_else(|| body.get("description"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("?");
+                let name = kind.spec().label_of(body).unwrap_or("?");
                 format!("create {} '{name}'", kind.noun())
             }
             Self::Update { kind, uuid, .. } => format!("update {} {uuid}", kind.noun()),

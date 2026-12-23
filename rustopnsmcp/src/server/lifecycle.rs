@@ -374,7 +374,7 @@ mod tests {
             ResourceKind::Alias => {
                 serde_json::json!({ "name": "test_alias", "type": "host", "content": "192.0.2.1" })
             }
-            ResourceKind::Rule => {
+            _ => {
                 serde_json::json!({ "action": "pass", "interface": "lan", "description": "t" })
             }
         };

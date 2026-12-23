@@ -1,19 +1,18 @@
-//! Governed writes for OPNsense firewall aliases and filter rules, mapped
-//! onto `mecmcp-changeset`'s change-set lifecycle.
+//! Governed writes for OPNsense aliases, filter and NAT rules, routes, VLANs,
+//! virtual IPs and Dnsmasq hosts, mapped onto `mecmcp-changeset`'s change-set
+//! lifecycle.
 //!
-//! OPNsense's alias and filter controllers have no candidate configuration,
-//! no dry-run validation separate from the write itself, and no checkpoint to
-//! roll back to: `addItem`/`setItem`/`delItem` (aliases) and
-//! `addRule`/`setRule`/`delRule` (filter rules) persist to `config.xml`
-//! immediately, and `reconfigure`/`apply` is the only thing standing between
-//! that and the live `pf` tables/ruleset. [`OpnsenseTransaction`] declares
+//! OPNsense's controllers have no candidate configuration, no dry-run
+//! validation separate from the write itself, and no checkpoint to roll back
+//! to: the add, set and delete calls persist to `config.xml` immediately, and
+//! `reconfigure`/`apply` is the only thing standing between that and the live
+//! system. [`OpnsenseTransaction`] declares
 //! this plainly via [`Atomicity`], so shared code that renders approval
 //! prompts can say so rather than offering commit-confirmed semantics the
 //! vendor cannot deliver — the same shape `rustunifimcp` and `rustpanosmcp`
 //! already gate through.
 //!
-//! Scope: phase 2a governs aliases, phase 2b (this phase) adds filter rules.
-//! A change set stages exactly one resource [`ResourceKind`] at a time —
+//! The kinds are the rows of [`ResourceKind::spec`]. A change set stages exactly one resource [`ResourceKind`] at a time —
 //! [`validate::check_single_resource_kind`] refuses a mix — because
 //! `reconfigure` and `apply` are separate device-side commits and this
 //! server's apply lifecycle runs only one commit per batch.
@@ -21,6 +20,7 @@
 pub mod apply;
 pub mod diff;
 pub mod fingerprint;
+pub mod kinds;
 pub mod preimage;
 pub mod record;
 pub mod rollback;
@@ -29,6 +29,7 @@ pub mod validate;
 pub use apply::{ControllerOps, Outcome, Reconciled, State, apply_sequentially};
 pub use diff::{Change, Diff, diff_against_preimage};
 pub use fingerprint::{VOLATILE_FIELDS, config_fingerprint, fingerprint_collections};
+pub use kinds::{KindSpec, NESTED_SUBKEYS, ProtocolCase};
 pub use preimage::{Preimage, ResourceKind, StagedMutation, same_configuration};
 pub use record::{
     StagedAction, actions_for, actions_of, fingerprint_of, mutations_of, preimage_of,

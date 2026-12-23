@@ -11,7 +11,6 @@
 //! insecure-skip-verify knob, which `mecmcp-http` does not offer at any
 //! layer.
 
-use crate::endpoints;
 use crate::error::OpnsenseError;
 use crate::inventory::Device;
 use mecmcp_http::{HttpClient, HttpClientConfig, HttpRequest, Method};
@@ -184,212 +183,122 @@ impl OpnsenseClient {
         OpnsenseError::Upstream { status, detail }
     }
 
-    /// Fetch one firewall alias by UUID.
+    /// Fetch one resource of `kind` by UUID.
     ///
-    /// OPNsense's `getItem` wraps the item's fields under a top-level
-    /// `"alias"` key and does not echo the UUID back into the body, so this
-    /// unwraps that envelope and inserts `uuid` itself, which is what
-    /// [`crate::changeset::Preimage`] keys entries by.
+    /// The controller wraps the item's fields under the kind's envelope key
+    /// and does not echo the UUID back into the body, so this unwraps that
+    /// envelope and inserts `uuid` itself, which is what
+    /// [`crate::changeset::Preimage`] keys entries by. A VIP's CARP `password`
+    /// (and any `username`/`password`) is dropped here, so it never reaches a
+    /// pre-image.
     ///
     /// # Errors
     ///
     /// Returns [`OpnsenseError::WriteRefused`] for a malformed UUID,
-    /// [`OpnsenseError::Upstream`] with `status: 404` if the alias does not
+    /// [`OpnsenseError::Upstream`] with `status: 404` if the resource does not
     /// exist, and [`OpnsenseError::Malformed`] if the response has no
-    /// `"alias"` object.
-    pub async fn get_alias_item(&self, uuid: &str) -> Result<serde_json::Value, OpnsenseError> {
-        validate_uuid(uuid)?;
-        let raw = self.get(&endpoints::aliases_get_item(uuid)).await?;
-        interpret_get_item_response(raw, uuid, "alias")
-    }
-
-    /// Fetch one firewall filter rule by UUID.
-    ///
-    /// Same envelope-unwrapping and not-found translation as
-    /// [`Self::get_alias_item`], wrapped under `"rule"` per OPNsense's filter
-    /// controller convention.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::get_alias_item`].
-    pub async fn get_rule_item(&self, uuid: &str) -> Result<serde_json::Value, OpnsenseError> {
-        validate_uuid(uuid)?;
-        let raw = self.get(&endpoints::filter_get_rule(uuid)).await?;
-        interpret_get_item_response(raw, uuid, "rule")
-    }
-
-    /// Fetch one resource (alias or rule) by UUID, dispatching on `kind`.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::get_alias_item`] / [`Self::get_rule_item`].
+    /// envelope object.
     pub async fn get_item(
         &self,
         kind: crate::changeset::ResourceKind,
         uuid: &str,
     ) -> Result<serde_json::Value, OpnsenseError> {
-        match kind {
-            crate::changeset::ResourceKind::Alias => self.get_alias_item(uuid).await,
-            crate::changeset::ResourceKind::Rule => self.get_rule_item(uuid).await,
-        }
+        validate_uuid(uuid)?;
+        let spec = kind.spec();
+        let raw = self.get(&format!("{}/{uuid}", spec.get)).await?;
+        interpret_get_item_response(raw, uuid, spec.envelope)
     }
 
-    /// Search for an alias by exact name.
+    /// The uuids of every row of `kind` whose label equals `label`.
     ///
-    /// Used to reconcile a `create` whose response was lost to a transport
-    /// failure: the device may have persisted it even though this process
-    /// never saw a confirming response, and this is the only way to check
-    /// without a UUID to fetch by.
+    /// Reads the whole collection, not one page of a text search, so a match
+    /// is never missed because other rows contain the same words. Used to
+    /// reconcile a `create` whose response was lost to a transport failure.
     ///
     /// # Errors
     ///
-    /// As [`Self::post`].
-    async fn find_alias_uuid_by_name(&self, name: &str) -> Result<Option<String>, OpnsenseError> {
-        let body = serde_json::json!({
-            "current": 1,
-            "rowCount": 50,
-            "searchPhrase": name,
-        });
-        let raw = self.post(endpoints::ALIASES_SEARCH, &body).await?;
-        let Some(rows) = raw.get("rows").and_then(serde_json::Value::as_array) else {
-            return Ok(None);
-        };
-        Ok(rows
-            .iter()
-            .find(|row| row.get("name").and_then(serde_json::Value::as_str) == Some(name))
-            .and_then(|row| row.get("uuid").and_then(serde_json::Value::as_str))
-            .map(str::to_owned))
-    }
-
-    /// Search for a filter rule by exact description.
-    ///
-    /// Same purpose as [`Self::find_alias_uuid_by_name`], for a create whose
-    /// response was lost to a transport failure. A rule's `description` is
-    /// not enforced unique by OPNsense the way an alias `name` is, so a
-    /// `Some` result here is a best-effort match, not a guarantee — a
-    /// duplicate description makes this indistinguishable from a
-    /// pre-existing rule of the same text.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::post`].
-    async fn find_rule_uuid_by_description(
+    /// As [`Self::post`], and [`OpnsenseError::Malformed`] for a listing that
+    /// cannot be shown complete.
+    pub async fn find_uuids_by_label(
         &self,
-        description: &str,
-    ) -> Result<Option<String>, OpnsenseError> {
-        let body = serde_json::json!({
-            "current": 1,
-            "rowCount": 50,
-            "searchPhrase": description,
-        });
-        let raw = self.post(endpoints::FIREWALL_RULES_SEARCH, &body).await?;
-        let Some(rows) = raw.get("rows").and_then(serde_json::Value::as_array) else {
-            return Ok(None);
-        };
-        Ok(rows
-            .iter()
-            .find(|row| {
-                row.get("description").and_then(serde_json::Value::as_str) == Some(description)
-            })
-            .and_then(|row| row.get("uuid").and_then(serde_json::Value::as_str))
-            .map(str::to_owned))
+        kind: crate::changeset::ResourceKind,
+        label: &str,
+    ) -> Result<Vec<String>, OpnsenseError> {
+        let spec = kind.spec();
+        let rows = crate::changeset::fingerprint::whole_collection(self, spec.search).await?;
+        Ok(spec.uuids_labelled(&rows, label))
     }
 
-    /// Create a firewall alias.
+    /// Create a resource of `kind`.
     ///
     /// Persists to `config.xml` immediately; the write is not live until
-    /// [`Self::reconfigure_aliases`] runs. `body` is wrapped under `"alias"`
-    /// per OPNsense's write convention.
+    /// [`Self::commit`] runs. `body` is wrapped under the kind's envelope key.
     ///
     /// # Errors
     ///
     /// Returns [`OpnsenseError::WriteRefused`] if the device reports
-    /// `result != "saved"` (a validation failure, reported with HTTP 200), or
-    /// if the response has no `uuid`.
-    pub async fn add_alias(&self, body: &serde_json::Value) -> Result<String, OpnsenseError> {
-        let payload = serde_json::json!({ "alias": body });
-        let raw = self.post(endpoints::ALIASES_ADD_ITEM, &payload).await?;
+    /// `result != "saved"` (a validation failure, reported with HTTP 200), and
+    /// [`OpnsenseError::Malformed`] if the response has no `uuid`.
+    pub async fn add_item(
+        &self,
+        kind: crate::changeset::ResourceKind,
+        body: &serde_json::Value,
+    ) -> Result<String, OpnsenseError> {
+        let spec = kind.spec();
+        let payload = serde_json::json!({ spec.envelope: body });
+        let raw = self.post(spec.add, &payload).await?;
         Self::require_saved(&raw)?;
         raw.get("uuid")
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| OpnsenseError::Malformed("addItem response has no uuid".to_owned()))
+            .ok_or_else(|| OpnsenseError::Malformed("add response has no uuid".to_owned()))
     }
 
-    /// Create a firewall filter rule.
+    /// Update a resource of `kind` by UUID.
     ///
-    /// Persists to `config.xml` immediately; the write is not live until
-    /// [`Self::reconfigure_filter`] runs. `body` is wrapped under `"rule"`
-    /// per OPNsense's write convention.
+    /// Same immediate-persist-but-not-loaded semantics as [`Self::add_item`].
+    /// A controller that refuses with an exception answers HTTP 500, which
+    /// stays an [`OpnsenseError::Upstream`] error.
     ///
     /// # Errors
     ///
-    /// As [`Self::add_alias`].
-    pub async fn add_rule(&self, body: &serde_json::Value) -> Result<String, OpnsenseError> {
-        let payload = serde_json::json!({ "rule": body });
-        let raw = self.post(endpoints::FILTER_ADD_RULE, &payload).await?;
-        Self::require_saved(&raw)?;
-        raw.get("uuid")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned)
-            .ok_or_else(|| OpnsenseError::Malformed("addRule response has no uuid".to_owned()))
-    }
-
-    /// Update a firewall alias by UUID.
-    ///
-    /// Same immediate-persist-but-not-loaded semantics as [`Self::add_alias`].
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::add_alias`], plus [`OpnsenseError::WriteRefused`] for a
+    /// As [`Self::add_item`], plus [`OpnsenseError::WriteRefused`] for a
     /// malformed UUID.
-    pub async fn set_alias(
+    pub async fn set_item(
         &self,
+        kind: crate::changeset::ResourceKind,
         uuid: &str,
         body: &serde_json::Value,
     ) -> Result<(), OpnsenseError> {
         validate_uuid(uuid)?;
-        let payload = serde_json::json!({ "alias": body });
-        let raw = self
-            .post(&endpoints::aliases_set_item(uuid), &payload)
-            .await?;
+        let spec = kind.spec();
+        let payload = serde_json::json!({ spec.envelope: body });
+        let raw = self.post(&format!("{}/{uuid}", spec.set), &payload).await?;
         Self::require_saved(&raw)
     }
 
-    /// Update a firewall filter rule by UUID.
-    ///
-    /// Same immediate-persist-but-not-loaded semantics as [`Self::add_rule`].
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::set_alias`].
-    pub async fn set_rule(
-        &self,
-        uuid: &str,
-        body: &serde_json::Value,
-    ) -> Result<(), OpnsenseError> {
-        validate_uuid(uuid)?;
-        let payload = serde_json::json!({ "rule": body });
-        let raw = self
-            .post(&endpoints::filter_set_rule(uuid), &payload)
-            .await?;
-        Self::require_saved(&raw)
-    }
-
-    /// Delete a firewall alias by UUID.
+    /// Delete a resource of `kind` by UUID.
     ///
     /// Idempotent: OPNsense reports `result: "not found"` for a UUID that no
     /// longer exists, which is treated as success so a retried delete is
-    /// safe to repeat.
+    /// safe to repeat. A controller that refuses (a VLAN still in use, say)
+    /// answers HTTP 500, which stays an [`OpnsenseError::Upstream`] error.
     ///
     /// # Errors
     ///
     /// Returns [`OpnsenseError::WriteRefused`] for a malformed UUID or a
     /// device response naming neither `"deleted"` nor `"not found"`.
-    pub async fn delete_alias(&self, uuid: &str) -> Result<(), OpnsenseError> {
+    pub async fn delete_item(
+        &self,
+        kind: crate::changeset::ResourceKind,
+        uuid: &str,
+    ) -> Result<(), OpnsenseError> {
         validate_uuid(uuid)?;
         let raw = self
-            .post(&endpoints::aliases_del_item(uuid), &serde_json::json!({}))
+            .post(
+                &format!("{}/{uuid}", kind.spec().del),
+                &serde_json::json!({}),
+            )
             .await?;
         match raw.get("result").and_then(serde_json::Value::as_str) {
             Some("deleted" | "not found") => Ok(()),
@@ -400,56 +309,19 @@ impl OpnsenseClient {
         }
     }
 
-    /// Delete a firewall filter rule by UUID.
+    /// Load the staged writes of `kind` into the live system.
     ///
-    /// Same idempotency as [`Self::delete_alias`].
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::delete_alias`].
-    pub async fn delete_rule(&self, uuid: &str) -> Result<(), OpnsenseError> {
-        validate_uuid(uuid)?;
-        let raw = self
-            .post(&endpoints::filter_del_rule(uuid), &serde_json::json!({}))
-            .await?;
-        match raw.get("result").and_then(serde_json::Value::as_str) {
-            Some("deleted" | "not found") => Ok(()),
-            _ => Err(OpnsenseError::WriteRefused(format!(
-                "device did not confirm the delete: {}",
-                crate::error::sanitize_detail(&raw.to_string())
-            ))),
-        }
-    }
-
-    /// Load staged alias writes into the live `pf` alias tables.
-    ///
-    /// This is the closest thing to a commit OPNsense's alias API has:
-    /// nothing written by [`Self::add_alias`], [`Self::set_alias`], or
-    /// [`Self::delete_alias`] takes effect until this runs.
+    /// This is the closest thing to a commit OPNsense's APIs have: nothing
+    /// written by [`Self::add_item`], [`Self::set_item`], or
+    /// [`Self::delete_item`] takes effect until this runs.
     ///
     /// # Errors
     ///
     /// Returns [`OpnsenseError::WriteRefused`] if the device does not report
     /// success.
-    pub async fn reconfigure_aliases(&self) -> Result<(), OpnsenseError> {
+    pub async fn commit(&self, kind: crate::changeset::ResourceKind) -> Result<(), OpnsenseError> {
         let raw = self
-            .post(endpoints::ALIASES_RECONFIGURE, &serde_json::json!({}))
-            .await?;
-        interpret_reconfigure_response(&raw)
-    }
-
-    /// Load staged filter-rule writes into the live `pf` ruleset.
-    ///
-    /// This is the closest thing to a commit OPNsense's filter API has:
-    /// nothing written by [`Self::add_rule`], [`Self::set_rule`], or
-    /// [`Self::delete_rule`] takes effect until this runs.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::reconfigure_aliases`].
-    pub async fn reconfigure_filter(&self) -> Result<(), OpnsenseError> {
-        let raw = self
-            .post(endpoints::FILTER_APPLY, &serde_json::json!({}))
+            .post(kind.spec().commit, &serde_json::json!({}))
             .await?;
         interpret_reconfigure_response(&raw)
     }
@@ -542,9 +414,10 @@ fn interpret_get_item_response(
 /// Interpret a raw `reconfigure` response.
 ///
 /// A missing `status` field is not evidence of success — only an explicit
-/// `"ok"` is. The alias reconfigure answers a plain `"ok"`; the filter apply
-/// returns configd's raw output (`"OK\n\n"`), so the match ignores ASCII
-/// whitespace and case. Treating an ambiguous or absent field as success is exactly the
+/// `"ok"` is. The alias, route and Dnsmasq reconfigures answer a plain
+/// `"ok"`; the VLAN and VIP ones answer configd's lower-cased output; the
+/// filter apply returns configd's raw output (`"OK\n\n"`), so the match
+/// ignores ASCII whitespace and case. Treating an ambiguous or absent field as success is exactly the
 /// "probably fine" default this server must not take: a genuine failure with
 /// a differently-shaped body would otherwise be recorded as `Applied`.
 ///
@@ -616,45 +489,16 @@ impl crate::changeset::ControllerOps for OpnsenseClient {
         &self,
         mutation: &crate::changeset::StagedMutation,
     ) -> Result<Option<String>, OpnsenseError> {
-        use crate::changeset::{ResourceKind, StagedMutation};
+        use crate::changeset::StagedMutation;
 
         match mutation {
-            StagedMutation::Create {
-                kind: ResourceKind::Alias,
-                body,
-            } => self.add_alias(body).await.map(Some),
-            StagedMutation::Create {
-                kind: ResourceKind::Rule,
-                body,
-            } => self.add_rule(body).await.map(Some),
-            StagedMutation::Update {
-                kind: ResourceKind::Alias,
-                uuid,
-                body,
-            } => {
-                self.set_alias(uuid, body).await?;
+            StagedMutation::Create { kind, body } => self.add_item(*kind, body).await.map(Some),
+            StagedMutation::Update { kind, uuid, body } => {
+                self.set_item(*kind, uuid, body).await?;
                 Ok(None)
             }
-            StagedMutation::Update {
-                kind: ResourceKind::Rule,
-                uuid,
-                body,
-            } => {
-                self.set_rule(uuid, body).await?;
-                Ok(None)
-            }
-            StagedMutation::Delete {
-                kind: ResourceKind::Alias,
-                uuid,
-            } => {
-                self.delete_alias(uuid).await?;
-                Ok(None)
-            }
-            StagedMutation::Delete {
-                kind: ResourceKind::Rule,
-                uuid,
-            } => {
-                self.delete_rule(uuid).await?;
+            StagedMutation::Delete { kind, uuid } => {
+                self.delete_item(*kind, uuid).await?;
                 Ok(None)
             }
         }
@@ -666,7 +510,7 @@ impl crate::changeset::ControllerOps for OpnsenseClient {
         prior_value: Option<&serde_json::Value>,
         created_uuid: Option<&str>,
     ) -> Result<(), OpnsenseError> {
-        use crate::changeset::{ResourceKind, StagedMutation};
+        use crate::changeset::StagedMutation;
 
         let kind = mutation.kind();
 
@@ -675,19 +519,13 @@ impl crate::changeset::ControllerOps for OpnsenseClient {
                 let uuid = created_uuid.ok_or_else(|| {
                     OpnsenseError::Malformed("rollback create: no created uuid provided".to_owned())
                 })?;
-                match kind {
-                    ResourceKind::Alias => self.delete_alias(uuid).await,
-                    ResourceKind::Rule => self.delete_rule(uuid).await,
-                }
+                self.delete_item(kind, uuid).await
             }
             StagedMutation::Update { uuid, .. } => {
                 let prior = prior_value.ok_or_else(|| {
                     OpnsenseError::Malformed(format!("rollback update {uuid}: no prior value"))
                 })?;
-                match kind {
-                    ResourceKind::Alias => self.set_alias(uuid, &rollback_body(kind, prior)).await,
-                    ResourceKind::Rule => self.set_rule(uuid, &rollback_body(kind, prior)).await,
-                }
+                self.set_item(kind, uuid, &rollback_body(kind, prior)).await
             }
             StagedMutation::Delete { uuid, .. } => {
                 let prior = prior_value.ok_or_else(|| {
@@ -708,15 +546,9 @@ impl crate::changeset::ControllerOps for OpnsenseClient {
                 // `uuid` is not in the writable field set, so flattening
                 // also drops the bookkeeping key `get_item` inserted; the
                 // device assigns a fresh one on re-create.
-                match kind {
-                    ResourceKind::Alias => self
-                        .add_alias(&rollback_body(kind, prior))
-                        .await
-                        .map(|_| ()),
-                    ResourceKind::Rule => {
-                        self.add_rule(&rollback_body(kind, prior)).await.map(|_| ())
-                    }
-                }
+                self.add_item(kind, &rollback_body(kind, prior))
+                    .await
+                    .map(|_| ())
             }
         }
     }
@@ -757,37 +589,39 @@ impl crate::changeset::ControllerOps for OpnsenseClient {
     }
 
     async fn reconfigure(&self, kind: crate::changeset::ResourceKind) -> Result<(), OpnsenseError> {
-        match kind {
-            crate::changeset::ResourceKind::Alias => self.reconfigure_aliases().await,
-            crate::changeset::ResourceKind::Rule => self.reconfigure_filter().await,
-        }
+        self.commit(kind).await
     }
 
     async fn reconcile_indeterminate(
         &self,
         mutation: &crate::changeset::StagedMutation,
     ) -> Result<crate::changeset::Reconciled, OpnsenseError> {
-        use crate::changeset::{Reconciled, ResourceKind, StagedMutation, flatten_for_write};
+        use crate::changeset::{Reconciled, StagedMutation, flatten_for_write};
 
         let kind = mutation.kind();
 
         match mutation {
             StagedMutation::Create { body, .. } => {
-                let key = match kind {
-                    ResourceKind::Alias => "name",
-                    ResourceKind::Rule => "description",
+                // Without a label there is nothing to look the create up by,
+                // so whether it landed is unknown, never "not applied". More
+                // than one match cannot say which row is ours, and rolling
+                // back the wrong one would delete someone else's object.
+                let Some(label) = kind.spec().label_of(body) else {
+                    return Err(OpnsenseError::Malformed(format!(
+                        "the {} create has no label, so it cannot be looked up",
+                        kind.noun()
+                    )));
                 };
-                let Some(value) = body.get(key).and_then(serde_json::Value::as_str) else {
-                    return Ok(Reconciled::NotApplied);
-                };
-                let found = match kind {
-                    ResourceKind::Alias => self.find_alias_uuid_by_name(value).await?,
-                    ResourceKind::Rule => self.find_rule_uuid_by_description(value).await?,
-                };
-                Ok(match found {
-                    Some(uuid) => Reconciled::Applied(Some(uuid)),
-                    None => Reconciled::NotApplied,
-                })
+                let mut found = self.find_uuids_by_label(kind, label).await?;
+                match found.len() {
+                    0 => Ok(Reconciled::NotApplied),
+                    1 => Ok(Reconciled::Applied(found.pop())),
+                    count => Err(OpnsenseError::Malformed(format!(
+                        "{count} {} rows carry the staged label, so which one is the create \
+                         is unknown",
+                        kind.noun()
+                    ))),
+                }
             }
             StagedMutation::Update { uuid, body, .. } => {
                 let Some(current) = self.fetch_resource(kind, uuid).await? else {

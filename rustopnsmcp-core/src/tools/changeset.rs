@@ -1,7 +1,7 @@
-//! Change-set lifecycle tools for OPNsense firewall aliases and filter
-//! rules.
+//! Change-set lifecycle tools for OPNsense aliases, filter and NAT rules,
+//! routes, VLANs, virtual IPs and Dnsmasq hosts.
 //!
-//! OPNsense's alias and filter controllers have no candidate configuration,
+//! OPNsense's controllers have no candidate configuration,
 //! no dry-run validation, and no checkpoint to roll back to. The tools below
 //! implement the change-control lifecycle (plan, digest, human approve,
 //! apply with drift check) over that immediate-write REST API as a
@@ -34,7 +34,7 @@ pub struct CreateChangeSetArgs {
     pub actions: Vec<MutationSpec>,
 }
 
-/// One action, addressed to one firewall alias or filter rule.
+/// One action, addressed to one governed resource.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MutationSpec {
@@ -42,8 +42,13 @@ pub enum MutationSpec {
     Create {
         /// Which resource controller this action targets.
         resource: ResourceKind,
-        /// The resource body: for an alias, at minimum `name` and `type`;
-        /// for a rule, at minimum `action` and `interface`.
+        /// The resource body, flat, naming only writable fields. A create
+        /// must name its kind's required fields (an alias: `name`, `type`; a
+        /// rule: `action`, `interface`; a route: `network`, `gateway`) and
+        /// should carry a label no other row of the kind has (`name` for an
+        /// alias, `description` or `descr` otherwise). A port forward's
+        /// `source` and `destination` are objects with `network`, `port` and
+        /// `not` only.
         body: serde_json::Value,
     },
     /// Update an existing resource.
@@ -52,7 +57,9 @@ pub enum MutationSpec {
         resource: ResourceKind,
         /// The resource UUID.
         uuid: String,
-        /// The fields to change.
+        /// The fields to change. For every kind except alias and rule the
+        /// server sends the whole object: the fields named here over the
+        /// resource's current ones.
         body: serde_json::Value,
     },
     /// Delete an existing resource.

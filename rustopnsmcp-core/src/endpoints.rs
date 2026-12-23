@@ -1,4 +1,6 @@
-//! OPNsense REST API paths used by phase 1's read tools.
+//! OPNsense REST API paths for the read tools and the collection searches.
+//! The write paths of each governed kind live in the kind table,
+//! [`crate::changeset::KindSpec`].
 //!
 //! OPNsense's core API follows a `/api/<module>/<controller>/<command>`
 //! convention (<https://docs.opnsense.org/development/api.html>). The paths
@@ -46,89 +48,6 @@ pub const ALIASES_TABLE_SIZE: &str = "/api/firewall/alias/getTableSize";
 pub fn alias_util_list(alias: &str) -> String {
     format!("/api/firewall/alias_util/list/{alias}")
 }
-
-/// Create a firewall alias. Module `firewall`, controller `alias`.
-///
-/// Persists to `config.xml` immediately but does not take effect in the live
-/// `pf` tables until [`ALIASES_RECONFIGURE`] runs — OPNsense's write API has
-/// no discardable candidate, only a write-then-load two-step. A `POST` here
-/// can still return HTTP 200 with `{"result": "failed", "validations": {...}}`
-/// in the body; a caller must check `result`, not just the status code.
-pub const ALIASES_ADD_ITEM: &str = "/api/firewall/alias/addItem";
-
-/// Fetch one firewall alias by UUID. Module `firewall`, controller `alias`.
-///
-/// # Panics
-///
-/// Never: `uuid` must already have passed [`crate::client::validate_uuid`]
-/// before this is called, since it is interpolated into the path.
-#[must_use]
-pub fn aliases_get_item(uuid: &str) -> String {
-    format!("/api/firewall/alias/getItem/{uuid}")
-}
-
-/// Update a firewall alias by UUID. Module `firewall`, controller `alias`.
-///
-/// Same immediate-persist-but-not-loaded semantics as [`ALIASES_ADD_ITEM`].
-#[must_use]
-pub fn aliases_set_item(uuid: &str) -> String {
-    format!("/api/firewall/alias/setItem/{uuid}")
-}
-
-/// Delete a firewall alias by UUID. Module `firewall`, controller `alias`.
-#[must_use]
-pub fn aliases_del_item(uuid: &str) -> String {
-    format!("/api/firewall/alias/delItem/{uuid}")
-}
-
-/// Load staged alias definitions from `config.xml` into the live `pf` alias
-/// tables. Module `firewall`, controller `alias`.
-///
-/// This is the closest thing OPNsense's alias API has to a commit: nothing
-/// written by [`ALIASES_ADD_ITEM`], [`aliases_set_item`], or
-/// [`aliases_del_item`] is live until this runs.
-pub const ALIASES_RECONFIGURE: &str = "/api/firewall/alias/reconfigure";
-
-/// Create a firewall filter rule. Module `firewall`, controller `filter`.
-///
-/// Same immediate-persist-but-not-loaded semantics as [`ALIASES_ADD_ITEM`]:
-/// this writes to `config.xml` but has no effect on the live `pf` ruleset
-/// until [`FILTER_APPLY`] runs. Targets the MVC ("automation") rule set —
-/// see the [`FIREWALL_RULES_SEARCH`] caveat about legacy GUI rules.
-pub const FILTER_ADD_RULE: &str = "/api/firewall/filter/addRule";
-
-/// Fetch one firewall filter rule by UUID. Module `firewall`, controller `filter`.
-///
-/// # Panics
-///
-/// Never: `uuid` must already have passed [`crate::client::validate_uuid`]
-/// before this is called, since it is interpolated into the path.
-#[must_use]
-pub fn filter_get_rule(uuid: &str) -> String {
-    format!("/api/firewall/filter/getRule/{uuid}")
-}
-
-/// Update a firewall filter rule by UUID. Module `firewall`, controller `filter`.
-///
-/// Same immediate-persist-but-not-loaded semantics as [`FILTER_ADD_RULE`].
-#[must_use]
-pub fn filter_set_rule(uuid: &str) -> String {
-    format!("/api/firewall/filter/setRule/{uuid}")
-}
-
-/// Delete a firewall filter rule by UUID. Module `firewall`, controller `filter`.
-#[must_use]
-pub fn filter_del_rule(uuid: &str) -> String {
-    format!("/api/firewall/filter/delRule/{uuid}")
-}
-
-/// Load staged filter rule changes from `config.xml` into the live `pf`
-/// ruleset. Module `firewall`, controller `filter`.
-///
-/// This is the closest thing OPNsense's filter API has to a commit: nothing
-/// written by [`FILTER_ADD_RULE`], [`filter_set_rule`], or [`filter_del_rule`]
-/// is live until this runs.
-pub const FILTER_APPLY: &str = "/api/firewall/filter/apply";
 
 /// Outbound NAT rules, paginated search. Module `firewall`, controller `source_nat`.
 pub const NAT_OUTBOUND_SEARCH: &str = "/api/firewall/source_nat/search_rule";
@@ -230,6 +149,13 @@ pub const GROUPS_SEARCH: &str = "/api/auth/group/search";
 pub const NAT_PORT_FORWARD_SEARCH: &str = "/api/firewall/d_nat/search_rule";
 /// NPTv6 rules, paginated search.
 pub const NAT_NPT_SEARCH: &str = "/api/firewall/npt/search_rule";
+
+/// VLANs, paginated search. Module `interfaces`, controller `vlan_settings`.
+pub const VLAN_SEARCH: &str = "/api/interfaces/vlan_settings/search_item";
+/// Virtual IPs, paginated search. Rows carry the CARP `password`.
+pub const VIP_SEARCH: &str = "/api/interfaces/vip_settings/search_item";
+/// Dnsmasq DHCP hosts (reservations and host overrides), paginated search.
+pub const DNSMASQ_HOSTS_SEARCH: &str = "/api/dnsmasq/settings/search_host";
 
 /// Default page size for `search_*` endpoints when a tool call omits one.
 pub const DEFAULT_ROW_COUNT: u32 = 200;
