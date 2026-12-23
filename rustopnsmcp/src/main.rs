@@ -74,9 +74,15 @@ async fn main() -> Result<()> {
         "rustopnsmcp",
         env!("CARGO_PKG_VERSION"),
     );
-    rustopnsmcp::startup::refuse_unwired_flags(&|id| parsed.was_supplied(id))
-        .map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
     let cli = parsed.cli;
+
+    if let Some(Command::State { action }) = cli.common.command {
+        let resolved = rustopnsmcp::state_cmd::run(action)
+            .await
+            .map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
+        println!("{}", serde_json::to_string_pretty(&resolved)?);
+        return Ok(());
+    }
 
     if let Some(Command::Token { action }) = cli.common.command {
         // The HTTP path builds CallerCtx without device attributes, so a selector

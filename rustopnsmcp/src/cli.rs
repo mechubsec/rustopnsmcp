@@ -331,4 +331,41 @@ mod tests {
             Some(mecmcp_runtime::cli::Command::Token { .. })
         ));
     }
+
+    /// `state resolve` is the shared subcommand; it takes the digest key file
+    /// the server uses.
+    #[test]
+    fn state_resolve_parses_with_the_approval_digest_key_file() {
+        let id = "a".repeat(64);
+        let cli = OpnsCli::try_parse_from([
+            "rustopnsmcp",
+            "state",
+            "resolve",
+            "--state-file",
+            "/var/lib/rustopnsmcp/changeset-state.json",
+            "--operation-id",
+            &id,
+            "--disposition",
+            "discarded",
+            "--confirmation",
+            &format!("RESOLVED {id} AS DISCARDED"),
+            "--approval-digest-key-file",
+            "/etc/rustopnsmcp/approval.key",
+        ])
+        .expect("parses");
+        let Some(mecmcp_runtime::cli::Command::State {
+            action:
+                mecmcp_runtime::cli::StateAction::Resolve {
+                    approval_digest_key_file,
+                    ..
+                },
+        }) = cli.common.command
+        else {
+            panic!("not parsed as state resolve");
+        };
+        assert_eq!(
+            approval_digest_key_file,
+            Some(PathBuf::from("/etc/rustopnsmcp/approval.key"))
+        );
+    }
 }

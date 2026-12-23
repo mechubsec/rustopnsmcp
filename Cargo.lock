@@ -1543,6 +1543,7 @@ dependencies = [
  "http",
  "mecmcp-audit",
  "mecmcp-auth",
+ "mecmcp-changeset",
  "mecmcp-secret",
  "rustix",
  "thiserror",

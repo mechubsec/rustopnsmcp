@@ -15,7 +15,7 @@ mecmcp-secret.workspace = true
 mecmcp-auth.workspace = true
 mecmcp-changeset.workspace = true
 mecmcp-redact.workspace = true
-mecmcp-runtime.workspace = true
+mecmcp-runtime = { workspace = true, features = ["state-cmd"] }
 mecmcp-server.workspace = true
 mecmcp-transport.workspace = true
 rmcp.workspace = true
