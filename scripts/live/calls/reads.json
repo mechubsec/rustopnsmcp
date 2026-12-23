@@ -445,5 +445,41 @@
   "show": [
    "fp"
   ]
+ },
+ {
+  "name": "vlans",
+  "tool": "list_opnsense_vlans",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "keys": [
+   "rows",
+   "total"
+  ]
+ },
+ {
+  "name": "virtual_ips",
+  "tool": "list_opnsense_virtual_ips",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "keys": [
+   "rows",
+   "total"
+  ]
+ },
+ {
+  "name": "dhcp_hosts",
+  "tool": "list_opnsense_dhcp_hosts",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "keys": [
+   "rows",
+   "total"
+  ]
  }
 ]
