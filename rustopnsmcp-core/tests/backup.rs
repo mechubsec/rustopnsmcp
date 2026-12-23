@@ -4,12 +4,12 @@
 
 mod common;
 
-use common::{Reply, list_args, mock};
+use common::{Mock, Reply, list_args, mock};
 use rustopnsmcp_core::endpoints as ep;
 use rustopnsmcp_core::error::OpnsenseError;
 use rustopnsmcp_core::tools::backup::{
-    BackupArgs, BackupDiffArgs, config_backup, config_backup_diff, list_config_backups,
-    validate_backup_id,
+    BackupArgs, BackupDiffArgs, RevertBackupArgs, config_backup, config_backup_diff,
+    list_config_backups, plan_config_revert, revert_config_backup, validate_backup_id,
 };
 use serde_json::{Value, json};
 
@@ -385,4 +385,246 @@ async fn returned_lines_never_exceed_max_bytes() {
         args.offset_line = usize::try_from(next).ok();
     }
     assert_eq!(seen, 101);
+}
+
+// ---- revert -------------------------------------------------------------
+
+/// The mock client's own API key id.
+const OWN_KEY: &str = "test-key";
+const THIRD: &str = "config-1700000200.3.xml";
+
+fn revert_args(
+    backup: &str,
+    confirm: Option<bool>,
+    expected_newest: Option<&str>,
+) -> RevertBackupArgs {
+    serde_json::from_value(json!({
+        "device": "fw-1", "backup": backup, "confirm": confirm,
+        "expected_newest_backup": expected_newest,
+    }))
+    .unwrap()
+}
+
+fn config_with_keys(apikeys: &str) -> String {
+    format!("<opnsense>\n<system><user><name>root</name>{apikeys}</user></system>\n</opnsense>\n")
+}
+
+fn config_holding_own_key() -> String {
+    config_with_keys(&format!(
+        "<apikeys>other|MARKHASH\n{OWN_KEY}|MARKHASH</apikeys>"
+    ))
+}
+
+fn writes(device: &Mock) -> Vec<String> {
+    let seen = device.seen.lock().unwrap();
+    seen.iter()
+        .filter(|(method, _, _)| method != "GET")
+        .map(|(method, path, _)| format!("{method} {path}"))
+        .collect()
+}
+
+/// A device with two backups whose older one is `older_body`.
+async fn revert_device(older_body: String, revert: Reply) -> Mock {
+    let revert_path = ep::config_backup_revert(OLDER);
+    let diff_path = ep::config_backup_diff(NEWER, OLDER);
+    let older = ep::config_backup_download(OLDER);
+    let newer = ep::config_backup_download(NEWER);
+    let diff = json!({"items": ["--- a", "+++ b", "@@ -1 +1 @@", "-<hostname>fw-1</hostname>"]});
+    mock(vec![
+        (ep::CONFIG_BACKUPS, listing()),
+        (older.as_str(), Reply::Text(older_body)),
+        (newer.as_str(), Reply::Text(config_holding_own_key())),
+        (diff_path.as_str(), Reply::Json(diff)),
+        (revert_path.as_str(), revert),
+    ])
+    .await
+}
+
+fn reverted() -> Reply {
+    Reply::Json(json!({"status": "reverted"}))
+}
+
+#[tokio::test]
+async fn only_a_whole_listed_key_counts_as_the_own_key() {
+    let device = mock(vec![]).await;
+    let holds = |apikeys: &str| device.client.holds_own_api_key(&config_with_keys(apikeys));
+    // A different key.
+    assert!(!holds("<apikeys>other|MARKHASH</apikeys>"));
+    // The own key is a prefix, a suffix or a substring of what is listed.
+    assert!(!holds(&format!(
+        "<apikeys>{OWN_KEY}-longer|MARKHASH</apikeys>"
+    )));
+    assert!(!holds(&format!("<apikeys>x{OWN_KEY}|MARKHASH</apikeys>")));
+    assert!(!holds(&format!("<apikeys>x{OWN_KEY}x|MARKHASH</apikeys>")));
+    // The own key sits in the hash part, or the entry is malformed.
+    assert!(!holds(&format!("<apikeys>other|{OWN_KEY}</apikeys>")));
+    assert!(!holds(&format!(
+        "<apikeys>other|{OWN_KEY}|{OWN_KEY}</apikeys>"
+    )));
+    assert!(!holds(&format!("<apikeys>{OWN_KEY}</apikeys>")));
+    // Outside an apikeys element.
+    assert!(!holds(&format!("<name>{OWN_KEY}|MARKHASH</name>")));
+    assert!(!holds(&format!("<apikeysX>{OWN_KEY}|MARKHASH</apikeysX>")));
+    assert!(!holds("<apikeys/>"));
+    assert!(!holds(""));
+    // The own key, alone, among others, and in the older item form.
+    assert!(holds(&format!("<apikeys>{OWN_KEY}|MARKHASH</apikeys>")));
+    assert!(holds(&format!("<apikeys>a|h\n{OWN_KEY}|h\nb|h</apikeys>")));
+    assert!(holds(&format!(
+        "<apikeys><item><key>{OWN_KEY}</key><secret>MARKHASH</secret></item></apikeys>"
+    )));
+    assert!(!holds(&format!(
+        "<apikeys><item><key>{OWN_KEY}x</key><secret>MARKHASH</secret></item></apikeys>"
+    )));
+    // A later element still counts after an empty one.
+    assert!(holds(&format!("<apikeys/><apikeys>{OWN_KEY}|h</apikeys>")));
+}
+
+#[tokio::test]
+async fn the_plan_diffs_from_the_newest_and_makes_no_post() {
+    let device = revert_device(config_holding_own_key(), reverted()).await;
+    let plan = plan_config_revert(&device.client, &revert_args(OLDER, None, None))
+        .await
+        .unwrap();
+    assert_eq!(plan["newest_backup"], NEWER);
+    assert_eq!(plan["backup"], OLDER);
+    assert_eq!(plan["diff"]["older"], NEWER);
+    assert_eq!(plan["diff"]["newer"], OLDER);
+    assert!(
+        plan["scope"].as_str().unwrap().contains("services"),
+        "{plan}"
+    );
+    assert!(!plan.to_string().contains("MARK"), "{plan}");
+    assert!(!plan.to_string().contains(OWN_KEY), "{plan}");
+    assert!(writes(&device).is_empty());
+}
+
+#[tokio::test]
+async fn the_plan_refuses_unknown_newest_and_foreign_key_backups() {
+    let foreign = config_with_keys(&format!("<apikeys>{OWN_KEY}-longer|MARKHASH</apikeys>"));
+    let device = revert_device(foreign, reverted()).await;
+    for backup in ["config-1.1.xml", NEWER, OLDER] {
+        let error = plan_config_revert(&device.client, &revert_args(backup, None, None))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, OpnsenseError::WriteRefused(_)),
+            "{backup}: {error}"
+        );
+        assert!(!error.to_string().contains(OWN_KEY), "{error}");
+    }
+    assert!(writes(&device).is_empty());
+}
+
+#[tokio::test]
+async fn the_act_needs_confirm_and_the_newest_backup_before_any_request() {
+    let device = revert_device(config_holding_own_key(), reverted()).await;
+    for (confirm, expected) in [
+        (None, Some(NEWER)),
+        (Some(false), Some(NEWER)),
+        (Some(true), None),
+    ] {
+        let error = revert_config_backup(&device.client, &revert_args(OLDER, confirm, expected))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, OpnsenseError::WriteRefused(_)), "{error}");
+    }
+    assert!(device.seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_act_refuses_a_newest_backup_that_moved_on() {
+    let device = revert_device(config_holding_own_key(), reverted()).await;
+    let error = revert_config_backup(&device.client, &revert_args(OLDER, Some(true), Some(THIRD)))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("plan again"), "{error}");
+    assert!(writes(&device).is_empty());
+}
+
+#[tokio::test]
+async fn the_act_refuses_unknown_newest_and_foreign_key_backups_before_the_post() {
+    let foreign = config_with_keys(&format!("<apikeys>other|{OWN_KEY}</apikeys>"));
+    let device = revert_device(foreign, reverted()).await;
+    for backup in ["config-1.1.xml", NEWER, OLDER] {
+        let error = revert_config_backup(
+            &device.client,
+            &revert_args(backup, Some(true), Some(NEWER)),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(error, OpnsenseError::WriteRefused(_)),
+            "{backup}: {error}"
+        );
+    }
+    assert!(writes(&device).is_empty());
+}
+
+#[tokio::test]
+async fn a_revert_posts_once_and_returns_the_new_newest_backup() {
+    let revert_path = ep::config_backup_revert(OLDER);
+    let device = mock(vec![
+        (
+            ep::CONFIG_BACKUPS,
+            Reply::Sequence(std::sync::Mutex::new(vec![
+                json!({"items": [{"id": NEWER}, {"id": OLDER}]}),
+                json!({"items": [{"id": THIRD}, {"id": NEWER}, {"id": OLDER}]}),
+            ])),
+        ),
+        (
+            ep::config_backup_download(OLDER).as_str(),
+            Reply::Text(config_holding_own_key()),
+        ),
+        (revert_path.as_str(), reverted()),
+    ])
+    .await;
+    let result = revert_config_backup(&device.client, &revert_args(OLDER, Some(true), Some(NEWER)))
+        .await
+        .unwrap();
+    assert_eq!(result["status"], "reverted");
+    assert_eq!(result["previous_newest_backup"], NEWER);
+    assert_eq!(result["newest_backup"], THIRD);
+    assert!(
+        result["scope"].as_str().unwrap().contains("reconfigured"),
+        "{result}"
+    );
+    assert_eq!(
+        writes(&device),
+        vec![format!("POST /api/core/backup/revertBackup/{OLDER}")]
+    );
+}
+
+#[tokio::test]
+async fn anything_but_reverted_is_an_error() {
+    for answer in [
+        json!({"status": "not_found"}),
+        json!({"status": "failed"}),
+        json!({"status": "Reverted"}),
+        json!({"status": 1}),
+        json!({}),
+        json!([]),
+    ] {
+        let device = revert_device(config_holding_own_key(), Reply::Json(answer.clone())).await;
+        let error =
+            revert_config_backup(&device.client, &revert_args(OLDER, Some(true), Some(NEWER)))
+                .await
+                .unwrap_err();
+        assert!(
+            matches!(error, OpnsenseError::WriteRefused(_)),
+            "{answer}: {error}"
+        );
+        assert_eq!(writes(&device).len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_lost_revert_answer_says_the_outcome_is_unknown_and_is_never_retried() {
+    let device = revert_device(config_holding_own_key(), Reply::Status(503)).await;
+    let error = revert_config_backup(&device.client, &revert_args(OLDER, Some(true), Some(NEWER)))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, OpnsenseError::OutcomeUnknown(_)), "{error}");
+    assert!(error.to_string().contains("plan again"), "{error}");
+    assert_eq!(writes(&device).len(), 1);
 }

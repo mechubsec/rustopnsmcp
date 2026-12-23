@@ -141,6 +141,28 @@ pub async fn list_config_backups(
     to_json(&page_slice(rows, &page))
 }
 
+/// Arguments for `revert_opnsense_config_backup`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RevertBackupArgs {
+    /// Which device, by its name in `devices.json`.
+    pub device: String,
+    /// Backup id to restore, such as `config-1700000000.1234.xml`.
+    pub backup: String,
+    /// `true` restores the backup. Omitted or `false` returns a plan and
+    /// changes nothing.
+    #[serde(default)]
+    pub confirm: Option<bool>,
+    /// The `newest_backup` the plan returned. Required with `confirm`: any
+    /// save since the plan changes the newest backup and refuses the revert.
+    #[serde(default)]
+    pub expected_newest_backup: Option<String>,
+}
+
+/// Said by the plan and the result: a revert rewrites the file only.
+const REVERT_SCOPE: &str = "A revert restores config.xml only. Running services keep their \
+    current settings until each is reconfigured or the device is rebooted.";
+
 /// `get_opnsense_config_backup`: one backup, redacted, a window of lines.
 ///
 /// # Errors
@@ -472,4 +494,140 @@ fn unescape(text: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Refuse a revert that is unknown, a no-op, or would lock this server out.
+/// Returns the newest backup's id.
+async fn require_revertable(
+    client: &OpnsenseClient,
+    backup: &str,
+) -> Result<String, OpnsenseError> {
+    validate_backup_id(backup)?;
+    let ids: Vec<String> = backup_items(client)
+        .await?
+        .iter()
+        .filter_map(|row| row.get("id").and_then(serde_json::Value::as_str))
+        .map(str::to_owned)
+        .collect();
+    let newest = ids
+        .first()
+        .ok_or_else(|| OpnsenseError::Malformed("the backup list is empty".to_owned()))?;
+    if !ids.iter().any(|id| id == backup) {
+        return Err(OpnsenseError::WriteRefused(format!(
+            "no such backup: {backup}"
+        )));
+    }
+    if backup == newest {
+        return Err(OpnsenseError::WriteRefused(format!(
+            "{backup} is already the newest backup, which is the live configuration"
+        )));
+    }
+    let body = client
+        .get_text(&endpoints::config_backup_download(backup))
+        .await?;
+    if body.trim().is_empty() {
+        return Err(OpnsenseError::Malformed(format!("{backup} is empty")));
+    }
+    if !client.holds_own_api_key(&body) {
+        return Err(OpnsenseError::WriteRefused(format!(
+            "{backup} does not hold this server's API key, so restoring it would lock the \
+             server out of the device"
+        )));
+    }
+    Ok(newest.clone())
+}
+
+/// `revert_opnsense_config_backup` without `confirm`: the redacted diff from
+/// the newest backup to the requested one, and `newest_backup` to confirm
+/// with. Sends only GET requests.
+///
+/// # Errors
+/// [`OpnsenseError::WriteRefused`] for an unknown backup, the newest backup, or
+/// one without this server's API key; the errors of [`config_backup_diff`]
+/// when a side cannot be diffed safely.
+pub async fn plan_config_revert(
+    client: &OpnsenseClient,
+    args: &RevertBackupArgs,
+) -> Result<serde_json::Value, OpnsenseError> {
+    let newest = require_revertable(client, &args.backup).await?;
+    let diff = config_backup_diff(
+        client,
+        &BackupDiffArgs {
+            device: args.device.clone(),
+            older: newest.clone(),
+            newer: args.backup.clone(),
+            max_bytes: None,
+        },
+    )
+    .await?;
+    Ok(serde_json::json!({
+        "backup": args.backup,
+        "newest_backup": newest,
+        "holds_api_key": true,
+        "diff": diff,
+        "scope": REVERT_SCOPE,
+    }))
+}
+
+/// `revert_opnsense_config_backup` with `confirm: true`: restore the backup.
+///
+/// Re-reads the backup list first and refuses unless the newest backup is
+/// `expected_newest_backup`. The POST is sent once and never retried; only
+/// `{"status": "reverted"}` is success.
+///
+/// # Errors
+/// [`OpnsenseError::WriteRefused`] when `confirm` is not `true`,
+/// `expected_newest_backup` is missing or no longer the newest, the plan's
+/// refusals apply, or the device answers anything but `reverted`;
+/// [`OpnsenseError::OutcomeUnknown`] when the answer is lost.
+pub async fn revert_config_backup(
+    client: &OpnsenseClient,
+    args: &RevertBackupArgs,
+) -> Result<serde_json::Value, OpnsenseError> {
+    if args.confirm != Some(true) {
+        return Err(OpnsenseError::WriteRefused(
+            "confirm must be true to revert a backup".to_owned(),
+        ));
+    }
+    validate_backup_id(&args.backup)?;
+    let Some(expected) = args.expected_newest_backup.as_deref() else {
+        return Err(OpnsenseError::WriteRefused(
+            "expected_newest_backup is required, from the plan's newest_backup".to_owned(),
+        ));
+    };
+    let newest = require_revertable(client, &args.backup).await?;
+    if newest != expected {
+        return Err(OpnsenseError::WriteRefused(format!(
+            "the newest backup is now {newest}, not {expected}; plan again"
+        )));
+    }
+    let answer = client
+        .post_once(
+            &endpoints::config_backup_revert(&args.backup),
+            &serde_json::json!({}),
+            "config revert",
+        )
+        .await?;
+    if answer.get("status").and_then(serde_json::Value::as_str) != Some("reverted") {
+        return Err(OpnsenseError::WriteRefused(format!(
+            "the device did not confirm the revert: {}; plan again to read its state before \
+             retrying",
+            crate::error::sanitize_detail(&answer.to_string())
+        )));
+    }
+    // The revert has happened: a failed re-read must not look like a failure.
+    let new_newest = backup_items(client).await.ok().and_then(|items| {
+        items
+            .first()
+            .and_then(|row| row.get("id"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    });
+    Ok(serde_json::json!({
+        "status": "reverted",
+        "backup": args.backup,
+        "previous_newest_backup": newest,
+        "newest_backup": new_newest,
+        "scope": REVERT_SCOPE,
+    }))
 }
