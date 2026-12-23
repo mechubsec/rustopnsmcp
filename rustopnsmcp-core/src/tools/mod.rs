@@ -8,6 +8,7 @@ pub mod backup;
 pub mod changeset;
 pub mod diagnostics;
 pub mod feed;
+pub mod firmware;
 pub mod fleet;
 pub mod identity;
 pub mod ids;
