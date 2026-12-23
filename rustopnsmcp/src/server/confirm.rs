@@ -608,3 +608,6 @@ impl OpnsenseServer {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
