@@ -183,8 +183,14 @@ async fn main() -> Result<()> {
         web_enabled_approver: cli.web_approver.web_enabled_approver,
         inventory_readonly: cli.inventory_readonly,
         direct_commit,
+        confirm: rustopnsmcp::server::ConfirmOptions {
+            default_mins: cli.commit_confirm_default_mins,
+            state_file_configured: cli.state_file.is_some(),
+            ..Default::default()
+        },
     };
     let server = OpnsenseServer::new(Arc::clone(&registry), options, coordinator)?;
+    server.resume_after_restart().await;
 
     let served = match cli.common.transport {
         mecmcp_runtime::cli::Transport::Stdio => {

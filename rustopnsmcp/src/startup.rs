@@ -15,30 +15,6 @@ pub fn validate_commit_confirm_default_mins(mins: u32) -> Result<u32, String> {
     })
 }
 
-/// Refuse a flag that parses but that this build cannot honour yet.
-///
-/// mecmcp `docs/PACKAGING.md` §2: a flag that is present but ignored is worse
-/// than one that is absent. `--commit-confirm-default-mins` only takes effect
-/// with filter-rule commit-confirmed, which is not in this build. P5 removes
-/// the refusal when it wires the flag.
-///
-/// `was_supplied` answers whether the operator typed a flag, by clap
-/// argument id (`mecmcp_runtime::cli::ParsedCli::was_supplied`).
-///
-/// # Errors
-///
-/// Returns the refusal message when an unwired flag was supplied.
-pub fn refuse_unwired_flags(was_supplied: &dyn Fn(&str) -> bool) -> Result<(), String> {
-    if was_supplied("commit_confirm_default_mins") {
-        return Err(
-            "--commit-confirm-default-mins was supplied, but commit-confirmed apply is not \
-             available in this build; remove the flag"
-                .to_owned(),
-        );
-    }
-    Ok(())
-}
-
 /// Create `path` holding 32 random bytes when nothing exists there.
 ///
 /// An existing file is never rewritten, since rotating a good key would break
@@ -272,18 +248,6 @@ mod tests {
     #[test]
     fn commit_confirm_default_mins_must_convert_to_seconds() {
         assert!(validate_commit_confirm_default_mins(u32::MAX).is_err());
-    }
-
-    #[test]
-    fn supplying_commit_confirm_default_mins_refuses_startup_until_it_is_wired() {
-        let error = refuse_unwired_flags(&|id| id == "commit_confirm_default_mins")
-            .expect_err("a supplied, unwired flag must refuse startup");
-        assert!(error.contains("--commit-confirm-default-mins"), "{error}");
-    }
-
-    #[test]
-    fn nothing_supplied_starts() {
-        assert!(refuse_unwired_flags(&|_| false).is_ok());
     }
 
     use std::os::unix::fs::PermissionsExt as _;

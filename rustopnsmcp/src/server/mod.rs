@@ -1,13 +1,16 @@
 //! The MCP server handler.
 
 mod audit;
+mod confirm;
 mod lifecycle;
 mod respond;
 
+pub use confirm::ConfirmOptions;
+
 use mecmcp_auth::NoGrant;
 use mecmcp_changeset::{
-    ApplyHandle, ChangeSetRecord, ChangeSetState, ChangesetCoordinator, PreviewRecord,
-    change_set_digest, preview_digest,
+    ChangeSetRecord, ChangeSetState, ChangesetCoordinator, PreviewRecord, change_set_digest,
+    preview_digest,
 };
 use mecmcp_redact::Untrusted;
 use mecmcp_server::{
@@ -82,6 +85,9 @@ pub struct ServerOptions {
     /// `--feed-origin`: mecfeed-serve origins `urltable` aliases may fetch
     /// from. Empty refuses every `urltable` alias.
     pub feed_origins: rustopnsmcp_core::changeset::FeedOrigins,
+    /// The confirm window: `--commit-confirm-default-mins`, whether
+    /// `--state-file` is set, and the timing.
+    pub confirm: ConfirmOptions,
 }
 
 impl Default for ServerOptions {
@@ -91,6 +97,7 @@ impl Default for ServerOptions {
             inventory_readonly: false,
             direct_commit: mecmcp_audit::DirectCommitPolicy::new(false),
             feed_origins: rustopnsmcp_core::changeset::FeedOrigins::default(),
+            confirm: ConfirmOptions::default(),
         }
     }
 }
@@ -117,6 +124,8 @@ pub struct OpnsenseServer {
     /// policy, the claim-before-apply, and the preview-bound approval, and
     /// the approval TTL that `--approval-timeout-secs` configures.
     coordinator: Arc<ChangesetCoordinator>,
+    /// Why each open window's revert is failing, by change-set id, for status.
+    confirm_failures: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
     /// When this server was built, for `opnsmcp_status`.
     started: std::time::Instant,
     /// Tool router.
@@ -141,6 +150,7 @@ impl OpnsenseServer {
             clients: Arc::new(std::sync::RwLock::new(clients)),
             options,
             coordinator,
+            confirm_failures: Arc::default(),
             started: std::time::Instant::now(),
             tool_router: Self::opns_tool_router(),
         })
@@ -1605,9 +1615,19 @@ impl OpnsenseServer {
         description = "Applies an approved change set. expected_digest and \
                        expected_fingerprint are required; apply is refused, with nothing \
                        written, if the plan digest differs or the live configuration \
-                       fingerprint has changed since the plan was built. confirm_timeout_mins \
-                       is refused: OPNsense offers commit-confirmed apply only for firewall \
-                       filter rules, and not yet in this build. The writes are a sequence of \
+                       fingerprint has changed since the plan was built. Apply is also \
+                       refused while any other change set on the device is applying or has \
+                       an open confirm window. A firewall filter-rule change set opens a \
+                       confirm window: omit confirm_timeout_mins for the server default, \
+                       1-1440 for that many minutes, or 0 for none; the result is state \
+                       applied_pending_confirm with operation_id (the change set id) and \
+                       confirm_deadline_unix, and unless confirm_opnsense_change_set is \
+                       called before then, this server reverts the change. Other kinds \
+                       refuse confirm_timeout_mins and have no window; a window needs the \
+                       server to run with --state-file. The limit: this server performs the \
+                       revert, not the firewall, so a rule that cuts this server off from \
+                       the device also blocks the revert, which is retried and shown by \
+                       get_opnsense_change_set_status. The writes are a sequence of \
                        independent REST calls followed by one reconfigure/apply: OPNsense has \
                        no candidate configuration, so a partial failure is a reachable outcome \
                        and is reported as partial, and rollback replays a stored pre-image \
@@ -1642,14 +1662,16 @@ impl OpnsenseServer {
             Ok(record) => record,
             Err(result) => return *result,
         };
-        if let Err(refusal) = lifecycle::pre_apply_gate(
+        let window_mins = match lifecycle::pre_apply_gate(
             &record,
             &args.expected_digest,
             &args.expected_fingerprint,
             args.confirm_timeout_mins,
+            &self.options.confirm,
         ) {
-            return tool_error(refusal);
-        }
+            Ok(window_mins) => window_mins,
+            Err(refusal) => return tool_error(refusal),
+        };
 
         // The drift check OPNsense does not provide: re-read the live
         // configuration fingerprint and compare it to the one the plan was
@@ -1662,10 +1684,9 @@ impl OpnsenseServer {
             return tool_error(format!("apply refused: {refusal}"));
         }
 
-        // Claim last, and only now. The claim is the single legal route from
-        // `Approved` to `Applying`, and it does the check and the write
-        // under one lock, so two concurrent applies cannot both observe
-        // `Approved` and both proceed.
+        // Claim last, and only now. The check for anything else applying on
+        // the device and the claim run under one guard (see `confirm.rs`), so
+        // two concurrent applies cannot both proceed.
         if let Err(error) = self
             .coordinator
             .change_set_status(args.change_set_id.clone(), args.device.clone())
@@ -1677,20 +1698,12 @@ impl OpnsenseServer {
                 error.message()
             ));
         }
-
         let claimed = match self
-            .coordinator
-            .claim_change_set_for_apply(&args.change_set_id, &args.device, ApplyHandle::None)
+            .claim_for_apply(&args.change_set_id, &args.device)
             .await
         {
             Ok(record) => record,
-            Err(error) => {
-                return tool_error(format!(
-                    "apply refused ({}): {}",
-                    error.field(),
-                    error.message()
-                ));
-            }
+            Err(refusal) => return tool_error(refusal),
         };
 
         if unix_seconds_now() >= claimed.expires_at_unix {
@@ -1730,6 +1743,27 @@ impl OpnsenseServer {
         }
 
         let outcome = apply_sequentially(&client, &preimage, &mutations).await;
+        let applied = matches!(outcome.state, State::Applied | State::AppliedUnverified);
+        let mut window_note = None;
+        if let (true, Some(mins)) = (applied, window_mins) {
+            if !Self::creates_are_revertible(&mutations, &outcome.created_uuids) {
+                window_note =
+                    Some("not opened: a create's UUID is unknown, so a revert could not delete it");
+            } else {
+                return match self.open_window(claimed, mins, &outcome).await {
+                    Ok(deadline) => Self::apply_outcome_response(
+                        &args.change_set_id,
+                        &outcome,
+                        serde_json::json!({
+                            "state": "applied_pending_confirm",
+                            "operation_id": args.change_set_id,
+                            "confirm_deadline_unix": deadline,
+                        }),
+                    ),
+                    Err(failure) => tool_error(failure),
+                };
+            }
+        }
         let (settled_state, _) = lifecycle::settled_state(outcome.state);
 
         let mut settled = claimed;
@@ -1746,7 +1780,11 @@ impl OpnsenseServer {
             );
         }
 
-        Self::apply_outcome_response(&args.change_set_id, &outcome)
+        Self::apply_outcome_response(
+            &args.change_set_id,
+            &outcome,
+            serde_json::json!({ "confirm_window": window_note }),
+        )
     }
 
     /// Settle a claimed change set as `Failed` before any device write.
@@ -1771,7 +1809,12 @@ impl OpnsenseServer {
     /// `CallToolResult`, so a partial or rollback-failed apply must set it
     /// -- that record is the one a SOC reviews after an incident that
     /// half-applied a change, and it must not read as a plain success.
-    fn apply_outcome_response(change_set_id: &str, outcome: &Outcome) -> CallToolResult {
+    /// `extra`'s non-null keys are laid over the body.
+    fn apply_outcome_response(
+        change_set_id: &str,
+        outcome: &Outcome,
+        extra: serde_json::Value,
+    ) -> CallToolResult {
         let state_str = match outcome.state {
             State::Applied => "applied",
             State::AppliedUnverified => "applied_unverified",
@@ -1782,7 +1825,7 @@ impl OpnsenseServer {
         };
         let succeeded = matches!(outcome.state, State::Applied | State::AppliedUnverified);
 
-        let result = serde_json::json!({
+        let mut result = serde_json::json!({
             "change_set_id": change_set_id,
             "state": state_str,
             "succeeded": outcome.succeeded.len(),
@@ -1792,6 +1835,9 @@ impl OpnsenseServer {
             "rollback_failures": outcome.rollback_failures,
             "verification_failure": outcome.verification_failure,
         });
+        if let (Some(body), serde_json::Value::Object(extra)) = (result.as_object_mut(), extra) {
+            body.extend(extra.into_iter().filter(|(_, value)| !value.is_null()));
+        }
 
         let mut response = tool_result(
             Ok::<_, String>(result),
@@ -1850,7 +1896,12 @@ impl OpnsenseServer {
         };
         let may_approve =
             authorize_tool(caller.as_ref(), "approve_opnsense_change_set", WRITE_TOOLS).is_ok();
-        let view = lifecycle::status_view(&record, may_approve, self.options.web_enabled_approver);
+        let view = lifecycle::status_view(
+            &record,
+            may_approve,
+            self.options.web_enabled_approver,
+            Some(&self.revert_failures()),
+        );
         tool_result(
             Ok::<_, String>(view),
             ResultFormat::PrettyJson,
@@ -1895,9 +1946,13 @@ impl OpnsenseServer {
     #[tool(
         name = "cancel_opnsense_change_set",
         description = "Cancels a planned or approved change set, freeing its owner's pending \
-                       slot on the device. Only the owner or its approver may cancel; an \
-                       applying or applied change set cannot be cancelled. Nothing on the \
-                       device changes. \
+                       slot on the device; nothing on the device changes. Cancelling a change \
+                       set whose confirm window is open reverts it now instead: this server \
+                       rolls back to the pre-image and reloads the filter, not the firewall, so a \
+                       rule that cuts this server off from the device also blocks the revert; \
+                       it is retried while the window stays open. \
+                       Only the owner or its approver may cancel; any other applying or \
+                       applied change set cannot be cancelled. \
                        Output is redacted: values matching known secret patterns (API keys \
                        and secrets, pre-shared keys, private keys, certificates, password \
                        hashes) are replaced before being returned, and device-sourced \
@@ -1918,6 +1973,17 @@ impl OpnsenseServer {
             return tool_error(error);
         }
         let principal = Self::principal(caller.as_ref());
+        if let Some(reverted) = self
+            .cancel_window(&args.device, &args.change_set_id, &principal)
+            .await
+        {
+            return tool_result(
+                reverted,
+                ResultFormat::PrettyJson,
+                RESULT_LIMITS,
+                OutputRedaction::Apply,
+            );
+        }
         match self
             .coordinator
             .cancel_change_set(args.change_set_id.clone(), args.device.clone(), principal)
@@ -1942,9 +2008,14 @@ impl OpnsenseServer {
 
     #[tool(
         name = "confirm_opnsense_change_set",
-        description = "Confirms a commit-confirmed apply so it is not rolled back. This build \
-                       never opens a confirm window (confirm_timeout_mins is refused on \
-                       apply), so every call is refused with the reason. \
+        description = "Confirms an applied filter-rule change set before its confirm window \
+                       lapses, so it is kept. operation_id is the change set id that apply \
+                       returned. Only the owner or approver may confirm. Refused after the \
+                       deadline, after the change set has settled, for another device's \
+                       change set and for an unknown id. Without a confirmation this server \
+                       reverts the change at the deadline; it is this server that reverts, \
+                       not the firewall, so a rule that cuts this server off from the device \
+                       also blocks the revert. \
                        Output is redacted: values matching known secret patterns (API keys \
                        and secrets, pre-shared keys, private keys, certificates, password \
                        hashes) are replaced before being returned, and device-sourced \
@@ -1964,7 +2035,14 @@ impl OpnsenseServer {
         ) {
             return tool_error(error);
         }
-        tool_error(lifecycle::refuse_confirm(&args.device, &args.operation_id))
+        let principal = Self::principal(caller.as_ref());
+        tool_result(
+            self.confirm_window(&args.device, &args.operation_id, &principal)
+                .await,
+            ResultFormat::PrettyJson,
+            RESULT_LIMITS,
+            OutputRedaction::Apply,
+        )
     }
 }
 
@@ -2058,6 +2136,7 @@ impl ServerHandler for OpnsenseServer {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use mecmcp_changeset::ApplyHandle;
     use rustopnsmcp_core::changeset::{ResourceKind, fingerprint_of};
 
     /// The router and the registry must agree, in both directions.
@@ -2131,6 +2210,24 @@ mod tests {
     /// actually enforces, or a model that follows the description gets
     /// refused on its first call.
     #[test]
+    fn the_window_tools_state_that_this_server_performs_the_revert() {
+        let tools = OpnsenseServer::opns_tool_router().list_all();
+        for name in [
+            "apply_opnsense_change_set",
+            "confirm_opnsense_change_set",
+            "cancel_opnsense_change_set",
+        ] {
+            let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+            let description = tool.description.as_deref().unwrap();
+            assert!(
+                description.contains("not the firewall")
+                    && description.contains("blocks the revert"),
+                "{name}: {description}"
+            );
+        }
+    }
+
+    #[test]
     fn list_tool_descriptions_state_the_real_max_bytes_range() {
         let expected = format!(
             "max_bytes ({}-{})",
@@ -2189,8 +2286,11 @@ mod tests {
     #[test]
     fn a_fully_applied_outcome_is_not_an_audit_error() {
         for state in [State::Applied, State::AppliedUnverified] {
-            let response =
-                OpnsenseServer::apply_outcome_response("cs-1", &outcome_with_state(state));
+            let response = OpnsenseServer::apply_outcome_response(
+                "cs-1",
+                &outcome_with_state(state),
+                serde_json::json!({}),
+            );
             assert_ne!(response.is_error, Some(true), "{state:?}");
         }
     }
@@ -2208,8 +2308,11 @@ mod tests {
             State::RefusedStale,
             State::NotLoaded,
         ] {
-            let response =
-                OpnsenseServer::apply_outcome_response("cs-partial-1", &outcome_with_state(state));
+            let response = OpnsenseServer::apply_outcome_response(
+                "cs-partial-1",
+                &outcome_with_state(state),
+                serde_json::json!({}),
+            );
             assert_eq!(response.is_error, Some(true), "{state:?}");
             assert!(
                 text_of(&response).contains("cs-partial-1"),

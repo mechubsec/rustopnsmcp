@@ -1,8 +1,9 @@
 //! Change-set gates as plain functions, so each decision is testable without
 //! a device or an MCP session.
 
+use super::confirm::{ConfirmOptions, Window, resolve_window};
 use mecmcp_changeset::{ChangeSetOutput, ChangeSetRecord, ChangeSetState, ChangesetCoordinator};
-use rustopnsmcp_core::changeset::{ResourceKind, StagedMutation, State, mutations_of};
+use rustopnsmcp_core::changeset::{StagedMutation, State, mutations_of};
 
 /// Seconds since the Unix epoch; 0 for a clock before it, which makes every
 /// deadline look passed (the safe direction for a gate).
@@ -160,37 +161,10 @@ pub(crate) async fn approve(
         .map_err(|error| format!("approval refused ({}): {}", error.field(), error.message()))
 }
 
-/// Refuse `confirm_timeout_mins` rather than ignore it (spec §3.4): OPNsense
-/// offers commit-confirmed apply only for filter rules, and this build does
-/// not wire savepoints for it yet.
-///
-/// # Errors
-///
-/// Returns the refusal for any `Some`.
-pub(crate) fn check_confirm_timeout(
-    kind: ResourceKind,
-    confirm_timeout_mins: Option<u32>,
-) -> Result<(), String> {
-    if confirm_timeout_mins.is_none() {
-        return Ok(());
-    }
-    match kind {
-        ResourceKind::Rule => Err(
-            "confirm_timeout_mins: commit-confirmed apply for firewall filter rules is not \
-             available in this build; omit it"
-                .to_owned(),
-        ),
-        other => Err(format!(
-            "confirm_timeout_mins is refused for {}: OPNsense offers commit-confirmed only for \
-             firewall filter rules",
-            other.noun()
-        )),
-    }
-}
-
 /// Everything apply can refuse about a stored plan without touching the
 /// device: the digest the caller named, the fingerprint the plan was built
-/// against, and `confirm_timeout_mins`.
+/// against, and the confirm window. Returns the window in minutes, or `None`
+/// for no window.
 ///
 /// # Errors
 ///
@@ -200,13 +174,14 @@ pub(crate) fn pre_apply_gate(
     expected_digest: &str,
     expected_fingerprint: &str,
     confirm_timeout_mins: Option<u32>,
-) -> Result<(), String> {
+    confirm: &ConfirmOptions,
+) -> Result<Option<u32>, String> {
     let mutations =
         mutations_of(&record.actions).map_err(|error| format!("stored change set: {error}"))?;
     let Some(kind) = mutations.first().map(StagedMutation::kind) else {
         return Err("stored change set has no actions".to_owned());
     };
-    check_confirm_timeout(kind, confirm_timeout_mins)?;
+    let window_mins = resolve_window(kind, confirm_timeout_mins, confirm)?;
     if record.digest != expected_digest {
         return Err(format!(
             "apply refused: the plan digest is {}, not the {expected_digest} you named; read the \
@@ -221,7 +196,7 @@ pub(crate) fn pre_apply_gate(
             record.expected_candidate_fingerprint
         ));
     }
-    Ok(())
+    Ok(window_mins)
 }
 
 /// Default and maximum page size for `list_opnsense_change_sets`.
@@ -232,11 +207,14 @@ const MAX_LIST_LIMIT: u32 = 200;
 ///
 /// `include_preview` for callers who may approve; `include_actions` only
 /// under `--web-enabled-approver`. The preview and actions carry device
-/// pre-images, so the preview is tagged as untrusted.
+/// pre-images, so the preview is tagged as untrusted. An open confirm window
+/// reports its deadline; when `revert_failures` is given it also reports
+/// whether the revert is failing, and why.
 pub(crate) fn status_view(
     record: &ChangeSetRecord,
     include_preview: bool,
     include_actions: bool,
+    revert_failures: Option<&std::collections::HashMap<String, String>>,
 ) -> serde_json::Value {
     let mut view = serde_json::json!({
         "change_set_id": record.id,
@@ -257,6 +235,19 @@ pub(crate) fn status_view(
     let Some(object) = view.as_object_mut() else {
         return view;
     };
+    if let Some(window) = Window::of(record) {
+        object.insert(
+            "confirm_deadline_unix".to_owned(),
+            window.confirm_deadline_unix.into(),
+        );
+        if let Some(failures) = revert_failures {
+            let failure = failures.get(&record.id);
+            object.insert("revert_failing".to_owned(), failure.is_some().into());
+            if let Some(failure) = failure {
+                object.insert("revert_error".to_owned(), failure.as_str().into());
+            }
+        }
+    }
     if include_preview && let Some(preview) = record.preview.as_ref() {
         object.insert(
             "preview".to_owned(),
@@ -310,7 +301,7 @@ pub(crate) fn list_view(
         .iter()
         .skip(offset)
         .take(limit as usize)
-        .map(|record| status_view(record, false, false))
+        .map(|record| status_view(record, false, false, None))
         .collect();
     let end = offset.saturating_add(rows.len());
     let next_offset = (end < total).then_some(end);
@@ -322,17 +313,6 @@ pub(crate) fn list_view(
         "offset": offset,
         "next_offset": next_offset,
     }))
-}
-
-/// Why `confirm_opnsense_change_set` refuses in this build.
-pub(crate) fn refuse_confirm(device: &str, operation_id: &str) -> String {
-    if let Err(error) = mecmcp_changeset::OperationId::new(operation_id.to_owned()) {
-        return format!("operation_id is not a valid operation id: {error}");
-    }
-    format!(
-        "no commit-confirmed apply is pending for operation {operation_id} on '{device}': this \
-         build applies without a confirm window"
-    )
 }
 
 /// The recorded state and the reported word for an apply outcome.
@@ -555,26 +535,76 @@ mod tests {
         assert_eq!(approved.approver.as_deref(), Some("bob"));
     }
 
-    #[test]
-    fn confirm_timeout_mins_is_refused_for_an_alias_change_set() {
-        let planned = record("alice", "fw-1", ResourceKind::Alias);
-        let error = pre_apply_gate(&planned, &planned.digest, FINGERPRINT, Some(5)).unwrap_err();
-        assert!(error.contains("refused for alias"), "{error}");
+    fn with_state_file() -> ConfirmOptions {
+        ConfirmOptions {
+            state_file_configured: true,
+            ..ConfirmOptions::default()
+        }
     }
 
     #[test]
-    fn confirm_timeout_mins_is_refused_for_rules_until_savepoints_land() {
+    fn confirm_timeout_mins_is_refused_for_an_alias_change_set() {
+        let planned = record("alice", "fw-1", ResourceKind::Alias);
+        let error = pre_apply_gate(
+            &planned,
+            &planned.digest,
+            FINGERPRINT,
+            Some(5),
+            &with_state_file(),
+        )
+        .unwrap_err();
+        assert!(error.contains("refused for alias"), "{error}");
+        assert_eq!(
+            pre_apply_gate(
+                &planned,
+                &planned.digest,
+                FINGERPRINT,
+                None,
+                &with_state_file()
+            ),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn a_rule_change_set_gets_a_confirm_window() {
         let planned = record("alice", "fw-1", ResourceKind::Rule);
-        let error = pre_apply_gate(&planned, &planned.digest, FINGERPRINT, Some(5)).unwrap_err();
-        assert!(error.contains("not available in this build"), "{error}");
-        assert!(pre_apply_gate(&planned, &planned.digest, FINGERPRINT, None).is_ok());
+        let gate = |requested| {
+            pre_apply_gate(
+                &planned,
+                &planned.digest,
+                FINGERPRINT,
+                requested,
+                &with_state_file(),
+            )
+        };
+        assert_eq!(gate(Some(5)), Ok(Some(5)));
+        assert_eq!(gate(None), Ok(Some(10)));
+        assert_eq!(gate(Some(0)), Ok(None));
+        assert!(gate(Some(1441)).is_err());
+        // No state file: a window is refused, opting out is not.
+        let bare = ConfirmOptions::default();
+        let error =
+            pre_apply_gate(&planned, &planned.digest, FINGERPRINT, None, &bare).unwrap_err();
+        assert!(error.contains("--state-file"), "{error}");
+        assert_eq!(
+            pre_apply_gate(&planned, &planned.digest, FINGERPRINT, Some(0), &bare),
+            Ok(None)
+        );
     }
 
     #[test]
     fn apply_is_refused_on_a_digest_the_plan_does_not_carry() {
         let planned = record("alice", "fw-1", ResourceKind::Alias);
         let stale = format!("sha256:{}", "0".repeat(64));
-        let error = pre_apply_gate(&planned, &stale, FINGERPRINT, None).unwrap_err();
+        let error = pre_apply_gate(
+            &planned,
+            &stale,
+            FINGERPRINT,
+            None,
+            &ConfirmOptions::default(),
+        )
+        .unwrap_err();
         assert!(error.contains("plan digest"), "{error}");
     }
 
@@ -583,7 +613,16 @@ mod tests {
         let planned = record("alice", "fw-1", ResourceKind::Alias);
         let drifted = "sha256:3333333333333333333333333333333333333333333333333333333333333333";
         // The caller names a fingerprint the plan was not built against.
-        assert!(pre_apply_gate(&planned, &planned.digest, drifted, None).is_err());
+        assert!(
+            pre_apply_gate(
+                &planned,
+                &planned.digest,
+                drifted,
+                None,
+                &ConfirmOptions::default()
+            )
+            .is_err()
+        );
         // The caller names the plan's fingerprint, but the device has moved on.
         assert!(check_fingerprint(&planned.expected_candidate_fingerprint, drifted).is_err());
     }
@@ -591,12 +630,12 @@ mod tests {
     #[test]
     fn status_hides_the_plan_from_a_read_only_caller() {
         let planned = record("alice", "fw-1", ResourceKind::Alias);
-        let view = status_view(&planned, false, false);
+        let view = status_view(&planned, false, false, None);
         assert_eq!(view["plan_digest"], planned.digest.as_str());
         assert!(view.get("preview").is_none());
         assert!(view.get("actions").is_none());
 
-        let approver_view = status_view(&planned, true, false);
+        let approver_view = status_view(&planned, true, false, None);
         assert!(
             approver_view["preview"]
                 .as_str()
@@ -605,7 +644,7 @@ mod tests {
         );
         assert!(approver_view.get("actions").is_none());
 
-        let web_view = status_view(&planned, true, true);
+        let web_view = status_view(&planned, true, true, None);
         assert!(web_view["actions"].is_array());
     }
 
@@ -633,17 +672,6 @@ mod tests {
     fn list_limit_is_bounded() {
         assert!(list_view(Vec::new(), "fw-1", Some(0), None).is_err());
         assert!(list_view(Vec::new(), "fw-1", Some(201), None).is_err());
-    }
-
-    #[test]
-    fn confirm_refuses_because_no_confirm_window_is_ever_open() {
-        let message = refuse_confirm("fw-1", &"a".repeat(64));
-        assert!(
-            message.contains("no commit-confirmed apply is pending"),
-            "{message}"
-        );
-        let malformed = refuse_confirm("fw-1", "../etc");
-        assert!(malformed.contains("operation_id"), "{malformed}");
     }
 
     #[tokio::test]
