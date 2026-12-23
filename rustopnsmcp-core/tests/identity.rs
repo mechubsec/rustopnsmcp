@@ -186,3 +186,15 @@ async fn a_search_never_matches_or_sends_a_hidden_secret() {
         assert!(body.contains(r#""searchPhrase":"""#), "phrase sent: {body}");
     }
 }
+
+/// The byte bound measures the returned fields, not the dropped secrets.
+#[tokio::test]
+async fn a_large_hidden_field_does_not_drop_the_user() {
+    let users = json!([{"uuid": "u-1", "name": "ops", "authorizedkeys": "MARK".repeat(1000)}]);
+    let device = mock(vec![(ep::USERS_SEARCH, envelope(users))]).await;
+    let mut args = list_args();
+    args.max_bytes = Some(1024);
+    let output = list_users(&device.client, &args).await.unwrap();
+    assert_eq!(output["rows"][0]["name"], "ops");
+    assert_eq!(output["truncated_to_fit_max_bytes"], false);
+}

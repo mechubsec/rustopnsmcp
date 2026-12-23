@@ -176,8 +176,12 @@ async fn diff_never_shows_secrets_but_keeps_harmless_values() {
     .map(|line| escaped(line))
     .collect();
     let path = ep::config_backup_diff(OLDER, NEWER);
+    let sides = [OLDER, NEWER].map(ep::config_backup_download);
+    let plain = || Reply::Text("<opnsense>\n</opnsense>\n".to_owned());
     let device = mock(vec![
         (ep::CONFIG_BACKUPS, listing()),
+        (sides[0].as_str(), plain()),
+        (sides[1].as_str(), plain()),
         (path.as_str(), Reply::Json(json!({"items": items}))),
     ])
     .await;
@@ -315,4 +319,66 @@ async fn backup_list_is_allow_listed_and_refuses_search() {
     let mut args = list_args();
     args.search_phrase = Some("x".to_owned());
     assert!(list_config_backups(&device.client, &args).await.is_err());
+}
+
+/// A hunk can start inside a CDATA section it does not show, so its text
+/// would pass as harmless markup.
+#[tokio::test]
+async fn a_diff_of_a_backup_with_cdata_is_refused() {
+    let path = ep::config_backup_diff(OLDER, NEWER);
+    let sides = [OLDER, NEWER].map(ep::config_backup_download);
+    let hunk = json!({"items": ["@@ -5,1 +5,1 @@", "+&lt;x&gt;MARKCDATA&lt;/x&gt;"]});
+    let device = mock(vec![
+        (ep::CONFIG_BACKUPS, listing()),
+        (sides[0].as_str(), Reply::Text("<opnsense/>\n".to_owned())),
+        (
+            sides[1].as_str(),
+            Reply::Text("<note><![CDATA[\n<x>MARKCDATA</x>\n]]></note>\n".to_owned()),
+        ),
+        (path.as_str(), Reply::Json(hunk)),
+    ])
+    .await;
+    let error = config_backup_diff(&device.client, &diff_args(OLDER, NEWER))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("CDATA"), "{error}");
+}
+
+#[tokio::test]
+async fn cdata_reopened_on_the_closing_line_stays_hidden() {
+    let body = "<note><![CDATA[\na\n]]><![CDATA[\n<x>MARKCDATA</x>\n]]></note>\n<hostname>fw-1</hostname>\n";
+    let download = ep::config_backup_download(OLDER);
+    let device = mock(vec![(download.as_str(), Reply::Text(body.to_owned()))]).await;
+    let output = config_backup(&device.client, &backup_args(OLDER))
+        .await
+        .unwrap();
+    assert_no_markers(&output);
+    assert!(output.to_string().contains("<hostname>fw-1</hostname>"));
+}
+
+/// The bound covers the JSON form, and a line no window can hold is named
+/// rather than returned or allowed to stop the paging.
+#[tokio::test]
+async fn returned_lines_never_exceed_max_bytes() {
+    let long = format!("<descr>{}</descr>\n", "a b ".repeat(1500));
+    let quoted = "    <item uuid=\"0\" version=\"1\">\n".repeat(100);
+    let download = ep::config_backup_download(OLDER);
+    let device = mock(vec![(
+        download.as_str(),
+        Reply::Text(format!("{long}{quoted}")),
+    )])
+    .await;
+    let mut args = backup_args(OLDER);
+    args.max_bytes = Some(1024);
+    let mut seen = 0;
+    loop {
+        let output = config_backup(&device.client, &args).await.unwrap();
+        assert!(output["lines"].to_string().len() <= 1025);
+        seen += output["lines"].as_array().unwrap().len();
+        let Some(next) = output["next_offset_line"].as_u64() else {
+            break;
+        };
+        args.offset_line = usize::try_from(next).ok();
+    }
+    assert_eq!(seen, 101);
 }

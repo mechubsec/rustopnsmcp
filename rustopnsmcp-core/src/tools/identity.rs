@@ -8,7 +8,7 @@ use crate::client::OpnsenseClient;
 use crate::endpoints;
 use crate::error::OpnsenseError;
 use crate::model::SearchResponse;
-use crate::tools::read::{ListArgs, page_request, search_page, search_visible, to_json};
+use crate::tools::read::{ListArgs, page_request, search_visible, to_json};
 use mecmcp_redact::projection::FieldAllowlist;
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -130,13 +130,8 @@ pub async fn list_users(client: &OpnsenseClient, args: &ListArgs) -> Result<Valu
 /// As [`list_users`].
 pub async fn list_groups(client: &OpnsenseClient, args: &ListArgs) -> Result<Value, OpnsenseError> {
     let page = page_request(args)?;
-    let mut page = search_page(client, endpoints::GROUPS_SEARCH, args, &page).await?;
-    page.rows = page
-        .rows
-        .iter()
-        .map(|row| GROUP_FIELDS.project(row))
-        .collect();
-    to_json(&page)
+    let project = |row: &Value| GROUP_FIELDS.project(row);
+    to_json(&search_visible(client, endpoints::GROUPS_SEARCH, args, &page, project).await?)
 }
 
 /// Whether a secret-bearing field holds anything; the value is never read out.

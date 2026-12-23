@@ -21,6 +21,9 @@ use serde::Deserialize;
 /// What replaces content that may be secret.
 const REDACTED: &str = "[REDACTED]";
 
+/// Where a CDATA section starts.
+const CDATA_OPEN: &str = "<![CDATA[";
+
 /// Longest backup id, in bytes.
 const MAX_BACKUP_ID_BYTES: usize = 64;
 
@@ -170,8 +173,9 @@ pub async fn config_backup(
 /// `get_opnsense_config_backup_diff`: `diff -u` between two backups, redacted.
 ///
 /// # Errors
-/// [`OpnsenseError::Config`] for a bad or unknown id or `max_bytes`, and
-/// transport errors as for any read.
+/// [`OpnsenseError::Config`] for a bad or unknown id or `max_bytes`,
+/// [`OpnsenseError::Malformed`] when either backup is empty or holds CDATA,
+/// and transport errors as for any read.
 pub async fn config_backup_diff(
     client: &OpnsenseClient,
     args: &BackupDiffArgs,
@@ -187,6 +191,19 @@ pub async fn config_backup_diff(
             .any(|row| row.get("id").and_then(serde_json::Value::as_str) == Some(id.as_str()));
         if !listed {
             return Err(OpnsenseError::Config(format!("no such backup: {id}")));
+        }
+    }
+    // A hunk can start inside a CDATA section it does not show, where text may
+    // look like harmless markup, so such a pair cannot be redacted safely.
+    for id in [&args.older, &args.newer] {
+        let body = client
+            .get_text(&endpoints::config_backup_download(id))
+            .await?;
+        if body.trim().is_empty() || body.contains(CDATA_OPEN) {
+            return Err(OpnsenseError::Malformed(format!(
+                "{id} is empty or holds CDATA, so a diff of it cannot be redacted safely; \
+                 read each side with get_opnsense_config_backup"
+            )));
         }
     }
     let raw = client
@@ -226,17 +243,24 @@ fn checked_max_bytes(max_bytes: Option<usize>) -> Result<usize, OpnsenseError> {
     )))
 }
 
-/// Lines from `offset` that fit `max_bytes` (at least one), and where the
-/// next window starts, if any lines remain.
-fn fit_lines(lines: &[String], offset: usize, max_bytes: usize) -> (Vec<&str>, Option<usize>) {
+/// Lines from `offset` whose JSON form fits `max_bytes`, and where the next
+/// window starts, if any lines remain. A line too long for any window is
+/// replaced by a note of its size, so paging always moves on.
+fn fit_lines(lines: &[String], offset: usize, max_bytes: usize) -> (Vec<String>, Option<usize>) {
+    let json_bytes = |line: &str| serde_json::json!(line).to_string().len() + 1;
     let mut used = 0usize;
     let mut window = Vec::new();
     for line in lines.iter().skip(offset) {
-        used = used.saturating_add(line.len() + 1);
-        if used > max_bytes && !window.is_empty() {
+        let shown = if json_bytes(line) > max_bytes {
+            format!("[LINE OMITTED: {} bytes]", line.len())
+        } else {
+            line.clone()
+        };
+        used = used.saturating_add(json_bytes(&shown));
+        if used > max_bytes {
             break;
         }
-        window.push(line.as_str());
+        window.push(shown);
     }
     let end = offset.saturating_add(window.len());
     (window, (end < lines.len()).then_some(end))
@@ -248,10 +272,10 @@ fn redact_lines<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut in_cdata = false;
     lines
         .map(|line| {
-            let opens = line.contains("<![CDATA[");
-            let closes = line.contains("]]>");
-            let hidden = in_cdata || opens || closes;
-            in_cdata = (in_cdata || opens) && !closes;
+            let (opened, closed) = (line.rfind(CDATA_OPEN), line.rfind("]]>"));
+            let hidden = in_cdata || opened.is_some() || closed.is_some();
+            // A line can close one section and open the next.
+            in_cdata = (in_cdata && closed.is_none()) || opened > closed;
             if hidden {
                 return replace_content(line);
             }
@@ -260,10 +284,10 @@ fn redact_lines<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
         .collect()
 }
 
-/// Redact the device's HTML-escaped `diff -u` lines.
+/// Redact the device's HTML-escaped `diff -u` lines. The caller has checked
+/// that neither side holds CDATA.
 fn redact_diff<'a>(items: impl Iterator<Item = &'a str>) -> Vec<String> {
     let unescaped: Vec<String> = items.map(unescape).collect();
-    let mut in_cdata = false;
     unescaped
         .iter()
         .enumerate()
@@ -274,17 +298,7 @@ fn redact_diff<'a>(items: impl Iterator<Item = &'a str>) -> Vec<String> {
             let Some(prefix) = line.chars().next().filter(|c| matches!(c, ' ' | '+' | '-')) else {
                 return REDACTED.to_owned();
             };
-            let content = &line[1..];
-            let opens = content.contains("<![CDATA[");
-            let closes = content.contains("]]>");
-            let hidden = in_cdata || opens || closes;
-            in_cdata = (in_cdata || opens) && !closes;
-            let redacted = if hidden {
-                replace_content(content)
-            } else {
-                redact_line(content)
-            };
-            format!("{prefix}{redacted}")
+            format!("{prefix}{}", redact_line(&line[1..]))
         })
         .collect()
 }

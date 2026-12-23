@@ -259,9 +259,11 @@ pub(crate) async fn search_visible(
     let phrase = args.search_phrase.as_deref().unwrap_or_default();
     let words: Vec<String> = phrase.split_whitespace().map(str::to_lowercase).collect();
     if words.is_empty() {
-        let mut listed = search_page(client, path, args, page).await?;
-        listed.rows = listed.rows.iter().map(project).collect();
-        return Ok(listed);
+        // Projected before paging, so the byte bound measures what is returned.
+        let raw = client.post(path, &search_body(args, page)).await?;
+        let parsed = SearchResponse::parse(&raw)?;
+        let rows = parsed.rows.iter().map(project).collect();
+        return Ok(page_from(rows, parsed.total, page));
     }
     let mut rows: Vec<serde_json::Value> = whole_collection(client, path)
         .await?
