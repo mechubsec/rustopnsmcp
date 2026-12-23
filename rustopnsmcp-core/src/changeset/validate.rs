@@ -489,17 +489,26 @@ pub fn flatten_for_write(kind: ResourceKind, get_item: &serde_json::Value) -> se
 
 /// Flatten one field's value from `getItem`/`getRule` shape to
 /// `setItem`/`setRule` shape.
+///
+/// PHP encodes a choice map whose keys are 0, 1, 2… as a JSON list, and an
+/// empty one as `[]`. The device answers HTTP 500 if either is sent back.
 fn flatten_field(field: &str, value: &serde_json::Value) -> serde_json::Value {
-    let Some(options) = value.as_object() else {
-        return value.clone();
+    let options: Vec<(String, &serde_json::Value)> = match value {
+        serde_json::Value::Object(map) => map.iter().map(|(key, v)| (key.clone(), v)).collect(),
+        serde_json::Value::Array(list) => list
+            .iter()
+            .enumerate()
+            .map(|(index, v)| (index.to_string(), v))
+            .collect(),
+        _ => return value.clone(),
     };
 
     // A flat scalar never round-trips as a JSON object; a `{value, selected}`
     // choice map always does. Anything else here is not this shape, so it is
     // passed through unchanged rather than mangled.
     let is_choice_map = options
-        .values()
-        .all(|choice| choice.is_object() && choice.get("selected").is_some());
+        .iter()
+        .all(|(_, choice)| choice.is_object() && choice.get("selected").is_some());
     if !is_choice_map {
         return value.clone();
     }
@@ -1074,5 +1083,21 @@ mod tests {
     #[test]
     fn an_empty_change_set_has_no_kind_to_conflict() {
         assert!(check_single_resource_kind(&[]).is_ok());
+    }
+
+    /// Live 26.7.5: a device with no categories answers `"category": []`, and
+    /// refuses that same value with HTTP 500 when it is written back.
+    #[test]
+    fn a_choice_map_php_encoded_as_a_list_is_flattened() {
+        let port_forward = serde_json::json!({"descr": "a", "category": []});
+        assert_eq!(
+            flatten_for_write(ResourceKind::PortForward, &port_forward)["category"],
+            ""
+        );
+        let vlan = serde_json::json!({"pcp": [
+            {"value": "Best Effort", "selected": 0},
+            {"value": "Background", "selected": 1},
+        ]});
+        assert_eq!(flatten_for_write(ResourceKind::Vlan, &vlan)["pcp"], "1");
     }
 }

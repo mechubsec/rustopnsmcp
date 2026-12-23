@@ -1,27 +1,5 @@
 [
  {
-  "name": "a gateway name",
-  "tool": "list_opnsense_gateways",
-  "arguments": {
-   "device": "opnsense-lab"
-  },
-  "expect": "ok",
-  "save": {
-   "gateway": "/rows/0/name"
-  }
- },
- {
-  "name": "a parent interface",
-  "tool": "list_opnsense_interfaces",
-  "arguments": {
-   "device": "opnsense-lab"
-  },
-  "expect": "ok",
-  "save": {
-   "parent": "/rows/0/device"
-  }
- },
- {
   "name": "baseline",
   "tool": "get_opnsense_config_fingerprint",
   "arguments": {
@@ -948,7 +926,7 @@
      "resource": "route",
      "body": {
       "network": "198.51.100.0/24",
-      "gateway": "$gateway",
+      "gateway": "WAN_DHCP",
       "enabled": "0",
       "descr": "p5_live_route"
      }
@@ -1161,7 +1139,7 @@
      "operation": "create",
      "resource": "vlan",
      "body": {
-      "if": "$parent",
+      "if": "vtnet1",
       "tag": "3999",
       "pcp": "0",
       "descr": "p5_live_vlan"
@@ -1271,7 +1249,7 @@
      "operation": "create",
      "resource": "vlan",
      "body": {
-      "if": "$parent",
+      "if": "vtnet1",
       "tag": "5000",
       "pcp": "0",
       "descr": "p5_live_vlan_bad"
