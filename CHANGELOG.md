@@ -25,7 +25,8 @@ has been released yet, so everything is under Unreleased.
   VLANs, virtual IPs (not CARP) and Dnsmasq hosts. The fingerprint covers every
   kind. Fingerprints and plans from an earlier build must be taken again.
 - `list_opnsense_vlans`, `list_opnsense_virtual_ips` and
-  `list_opnsense_dhcp_hosts`; an apply returns the UUIDs it created.
+  `list_opnsense_dhcp_hosts`; an apply returns the UUIDs it created
+  and, when a write is refused, the device's reason in `failure`.
 - A write policy in `devices.json`. **A device without one refuses every change
   set**; see Write policy in `docs/OPERATIONS.md`.
 - A confirm window for filter-rule applies (`confirm_timeout_mins`,

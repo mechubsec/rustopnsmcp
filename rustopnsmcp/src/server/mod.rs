@@ -1927,6 +1927,9 @@ impl OpnsenseServer {
             "failed": outcome.failed.len(),
             "attempted_and_failed": outcome.attempted_and_failed.len(),
             "never_attempted": outcome.never_attempted.len(),
+            "failure": outcome.failure.as_deref().map(|failure| {
+                Untrusted::new(failure).render_tagged("apply_opnsense_change_set.failure")
+            }),
             "rollback_failures": outcome.rollback_failures,
             "verification_failure": outcome.verification_failure,
         });
@@ -2374,6 +2377,7 @@ mod tests {
             never_attempted: Vec::new(),
             rollback_failures: Vec::new(),
             verification_failure: None,
+            failure: None,
             created_uuids: std::collections::HashMap::new(),
         }
     }
