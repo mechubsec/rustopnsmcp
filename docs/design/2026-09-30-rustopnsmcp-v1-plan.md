@@ -10383,6 +10383,7 @@ Install os-frr on opnsense-lab, extend `scripts/live/calls/reads.json`, run ever
 - All 37 calls in `scripts/live/calls/reads.json` pass. The first run failed one: the shared redactor masked `has_api_keys` and would have masked `pwd_changed_at` by name. The flag is now `has_api_access`, the timestamp is dropped, and a test checks every user and certificate field name.
 - Redaction: the output of 13 tools (every line of the newest backup, every adjacent backup diff, users, groups, certificates, activity, VPN, CARP, pf counters, Unbound, FRR, NAT, firewall log; 308 KB) was compared on the dev host with the 10 distinct secret values in the three newest real backups (`password`, `apikeys`, `authorizedkeys`, `crt`, `prv`, `user_apitoken`). None appeared. A control value (the hostname) was found, so the comparison works.
 - Not proven live, because the lab has none: rows for IPsec, OpenVPN, WireGuard, CARP, BGP neighbours, FRR routes, DHCPv6 leases, Unbound overrides and NPT. Those shapes rest on the OPNsense source and mock tests.
+- Re-run after the review fixes (searches matched on visible fields only, CDATA backup diffs refused, bounds measured as returned): 37 of 37 pass, and the leak comparison is again empty.
 - Still open: the security reviewer's per-read sign-off (P4.12).
 
 

@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 fn assert_no_markers(output: &Value) {
     let text = output.to_string();
-    assert!(!text.contains("MARK"), "marker leaked: {text}");
+    assert!(!text.contains("MARK"), "a hidden value reached the output");
 }
 
 #[tokio::test]
@@ -61,7 +61,7 @@ async fn users_drop_every_secret_and_report_flags() {
         ),
         (Some(true), Some(false), Some(false))
     );
-    for secret in [
+    for hidden_field in [
         "password",
         "scrambled_password",
         "otp_seed",
@@ -69,7 +69,7 @@ async fn users_drop_every_secret_and_report_flags() {
         "authorizedkeys",
         "future_secret",
     ] {
-        assert!(users[0].get(secret).is_none(), "{secret} present");
+        assert!(users[0].get(hidden_field).is_none());
     }
 }
 
