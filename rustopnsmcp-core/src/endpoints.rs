@@ -134,10 +134,6 @@ pub const FILTER_APPLY: &str = "/api/firewall/filter/apply";
 pub const NAT_OUTBOUND_SEARCH: &str = "/api/firewall/source_nat/search_rule";
 
 /// 1:1 NAT rules, paginated search. Module `firewall`, controller `one_to_one`.
-///
-/// Outbound and 1:1 NAT only. Port forwards (destination NAT) have no
-/// covering endpoint here — `DNatController` exists only on core master, not
-/// on any released branch this phase targets.
 pub const NAT_ONE_TO_ONE_SEARCH: &str = "/api/firewall/one_to_one/search_rule";
 
 /// Static routes, paginated search. Module `routes`, controller `routes`.
@@ -158,6 +154,82 @@ pub const DNSMASQ_LEASES_SEARCH: &str = "/api/dnsmasq/leases/search";
 pub const KEA_DHCPV4_GET: &str = "/api/kea/dhcpv4/get";
 /// Kea DHCPv4 leases, paginated search. Seen on 26.7.5 (envelope plus `stats` and `interfaces`).
 pub const KEA_LEASES4_SEARCH: &str = "/api/kea/leases4/search";
+
+/// pf states, paginated search (`POST` only: a `GET` answers an empty page).
+pub const PF_STATES_SEARCH: &str = "/api/diagnostics/firewall/query_states";
+/// ARP table, paginated search. Module `diagnostics`, controller `interface`.
+pub const ARP_SEARCH: &str = "/api/diagnostics/interface/search_arp";
+/// IPv6 neighbour table, paginated search.
+pub const NDP_SEARCH: &str = "/api/diagnostics/interface/search_ndp";
+/// pf counters (`pfctl -s info`), under `info`.
+pub const PF_STATISTICS_INFO: &str = "/api/diagnostics/firewall/pf_statistics/info";
+/// Process activity (`top`): `headers` and `details`.
+pub const ACTIVITY: &str = "/api/diagnostics/activity/get_activity";
+/// CARP and VIP status: `rows` plus a `carp` object.
+pub const VIP_STATUS: &str = "/api/diagnostics/interface/get_vip_status";
+
+/// Firewall log, newest entry first. The device returns 1000 entries when no
+/// `limit` is sent, and the shared HTTP client sends no query strings.
+pub const FIREWALL_LOG: &str = "/api/diagnostics/firewall/log";
+
+/// IPsec phase 1 sessions, paginated search.
+pub const IPSEC_PHASE1_SEARCH: &str = "/api/ipsec/sessions/search_phase1";
+/// IPsec phase 2 sessions of the connection named by the body's `id`.
+pub const IPSEC_PHASE2_SEARCH: &str = "/api/ipsec/sessions/search_phase2";
+/// OpenVPN sessions, paginated search.
+pub const OPENVPN_SESSIONS_SEARCH: &str = "/api/openvpn/service/search_sessions";
+/// WireGuard interfaces and peers, paginated.
+pub const WIREGUARD_SHOW: &str = "/api/wireguard/service/show";
+
+/// Kea DHCPv6 settings. `dhcpv6.general.enabled` is `"1"` when it is on.
+pub const KEA_DHCPV6_GET: &str = "/api/kea/dhcpv6/get";
+/// Kea DHCPv6 leases, paginated search.
+pub const KEA_LEASES6_SEARCH: &str = "/api/kea/leases6/search";
+
+/// Unbound host overrides, paginated search; aliases nest under `_children`.
+pub const UNBOUND_HOST_OVERRIDES_SEARCH: &str = "/api/unbound/settings/search_host_override";
+/// Unbound query forwards, paginated search.
+pub const UNBOUND_FORWARDS_SEARCH: &str = "/api/unbound/settings/search_forward";
+/// Unbound statistics, under `data`.
+pub const UNBOUND_STATS: &str = "/api/unbound/diagnostics/stats";
+
+/// FRR BGP neighbours, under `response`. Absent (404) without os-frr.
+pub const FRR_BGP_NEIGHBORS: &str = "/api/quagga/diagnostics/bgpneighbors";
+/// FRR IPv4 routes, paginated search. Absent (404) without os-frr.
+pub const FRR_ROUTES4_SEARCH: &str = "/api/quagga/diagnostics/search_generalroute4";
+/// FRR IPv6 routes, paginated search. Absent (404) without os-frr.
+pub const FRR_ROUTES6_SEARCH: &str = "/api/quagga/diagnostics/search_generalroute6";
+
+/// This firewall's config.xml backups, newest first, under `items`.
+pub const CONFIG_BACKUPS: &str = "/api/core/backup/backups/this";
+
+/// One config.xml backup as raw XML. `backup` must already have passed
+/// `crate::tools::backup::validate_backup_id`, since it is interpolated.
+#[must_use]
+pub fn config_backup_download(backup: &str) -> String {
+    format!("/api/core/backup/download/this/{backup}")
+}
+
+/// `diff -u` from `older` to `newer`, HTML-escaped lines under `items`. Both
+/// ids must already have passed `crate::tools::backup::validate_backup_id`.
+#[must_use]
+pub fn config_backup_diff(older: &str, newer: &str) -> String {
+    format!("/api/core/backup/diff/this/{newer}/{older}")
+}
+
+/// Certificates, paginated search. **Rows carry the private key.**
+pub const CERTS_SEARCH: &str = "/api/trust/cert/search";
+/// Certificate authorities, paginated search. **Rows carry the private key.**
+pub const CAS_SEARCH: &str = "/api/trust/ca/search";
+/// Users, paginated search. **Rows carry password, OTP and API key fields.**
+pub const USERS_SEARCH: &str = "/api/auth/user/search";
+/// Groups, paginated search.
+pub const GROUPS_SEARCH: &str = "/api/auth/group/search";
+
+/// Destination NAT (port forwards), paginated search. Present on 26.7.5.
+pub const NAT_PORT_FORWARD_SEARCH: &str = "/api/firewall/d_nat/search_rule";
+/// NPTv6 rules, paginated search.
+pub const NAT_NPT_SEARCH: &str = "/api/firewall/npt/search_rule";
 
 /// Default page size for `search_*` endpoints when a tool call omits one.
 pub const DEFAULT_ROW_COUNT: u32 = 200;

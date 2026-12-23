@@ -314,6 +314,14 @@ fn default_routes() -> HashMap<String, serde_json::Value> {
             ep::NAT_ONE_TO_ONE_SEARCH.to_owned(),
             fixture("nat_one_to_one"),
         ),
+        (
+            ep::NAT_PORT_FORWARD_SEARCH.to_owned(),
+            serde_json::json!({"rows": [{"uuid": "pf-1", "target": "192.0.2.10"}], "total": 1}),
+        ),
+        (
+            ep::NAT_NPT_SEARCH.to_owned(),
+            serde_json::json!({"rows": [], "total": 0}),
+        ),
         (ep::ROUTES_SEARCH.to_owned(), fixture("routes")),
         (ep::DHCP_LEASES_SEARCH.to_owned(), fixture("dhcp_leases")),
     ])
@@ -645,12 +653,14 @@ async fn neither_backend_enabled_and_no_isc_says_no_supported_backend_is_enabled
 /// NAT has no combined endpoint on OPNsense, so this tool fetches both the
 /// outbound and 1:1 controllers and must return both.
 #[tokio::test]
-async fn list_nat_rules_combines_outbound_and_one_to_one() {
+async fn list_nat_rules_combines_every_nat_kind() {
     let client = client_against(default_routes()).await;
     let nat = read::list_nat_rules(&client, &no_filter())
         .await
         .expect("list nat rules");
     assert_eq!(nat["outbound"]["rows"][0]["interface"], "wan");
+    assert_eq!(nat["port_forwards"]["rows"][0]["target"], "192.0.2.10");
+    assert_eq!(nat["npt"]["total"], 0);
     assert_eq!(
         nat["one_to_one"]["rows"].as_array().expect("array").len(),
         0

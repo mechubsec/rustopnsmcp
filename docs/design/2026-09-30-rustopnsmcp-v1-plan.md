@@ -10302,25 +10302,97 @@ The `action_count` key and the `rollback_failures` rendering are as the code bui
 **Owner:** engineer. The security reviewer reviews each new read's redaction.
 **Gate (spec §4):** each read is live-tested, and its redaction is reviewed.
 
-- [ ] P4.1 Write the detailed plan for this phase (writing-plans format) against the code as it stands after the previous gate, append it to this file, and get the reviewer's approval.
-- [ ] P4.2 Diagnostics: `list_opnsense_pf_states`, `list_opnsense_arp`, `list_opnsense_ndp`, `get_opnsense_pf_statistics`, `list_opnsense_firewall_log`, `get_opnsense_activity`. Each `ListArgs`-paged, and firewall-log output bounded by `max_bytes`.
-- [ ] P4.3 VPN report: `get_opnsense_vpn_report` covering IPsec SAs, OpenVPN sessions and WireGuard peers. PSKs and private keys are redacted, with tests using secret-shaped fixture values.
-- [ ] P4.4 `get_opnsense_carp_status` (CARP/HA).
-- [ ] P4.5 DHCP: Kea DHCPv4, Dnsmasq and DHCPv6 leases (`list_opnsense_dhcp_leases` gains backend detection from firmware/service info, or `list_opnsense_dhcpv6_leases`, decided in the P4 plan).
-- [ ] P4.6 Unbound: `list_opnsense_unbound_overrides`, `get_opnsense_unbound_stats`.
-- [ ] P4.7 config.xml backups: `list_opnsense_config_backups`, `get_opnsense_config_backup` (the spec §3.1 example name), and a backup diff (`get_opnsense_config_backup_diff`). The backup body is redacted (user hashes, keys, PSKs).
-- [ ] P4.8 Trust: `get_opnsense_cert_expiry_report` (subjects, issuers, not-after; never a private key).
-- [ ] P4.9 Read-only users and groups: `list_opnsense_users`, `list_opnsense_groups` (password hashes and API keys redacted, with pinning tests).
-- [ ] P4.10 os-frr read-only routing diagnostics, the one plugin in v1.0 scope (spec §1): `list_opnsense_frr_bgp_neighbors`, `list_opnsense_frr_routes`, refused cleanly when the plugin is absent.
-- [ ] P4.11 Pagination (`limit`/`offset`/`max_bytes`) and the redaction-contract sentence on every new list tool. `every_tool_description_states_the_redaction_contract` and `scripts/parity-check.sh --phase P4` must stay green.
+- [x] P4.1 Write the detailed plan for this phase (writing-plans format) against the code as it stands after the previous gate, append it to this file, and get the reviewer's approval.
+- [x] P4.2 Diagnostics: `list_opnsense_pf_states`, `list_opnsense_arp`, `list_opnsense_ndp`, `get_opnsense_pf_statistics`, `list_opnsense_firewall_log`, `get_opnsense_activity`. Each `ListArgs`-paged, and firewall-log output bounded by `max_bytes`.
+- [x] P4.3 VPN report: `get_opnsense_vpn_report` covering IPsec SAs, OpenVPN sessions and WireGuard peers. PSKs and private keys are redacted, with tests using secret-shaped fixture values.
+- [x] P4.4 `get_opnsense_carp_status` (CARP/HA).
+- [x] P4.5 DHCP: Kea DHCPv4, Dnsmasq and DHCPv6 leases (`list_opnsense_dhcp_leases` gains backend detection from firmware/service info, or `list_opnsense_dhcpv6_leases`, decided in the P4 plan).
+- [x] P4.6 Unbound: `list_opnsense_unbound_overrides`, `get_opnsense_unbound_stats`.
+- [x] P4.7 config.xml backups: `list_opnsense_config_backups`, `get_opnsense_config_backup` (the spec §3.1 example name), and a backup diff (`get_opnsense_config_backup_diff`). The backup body is redacted (user hashes, keys, PSKs).
+- [x] P4.8 Trust: `get_opnsense_cert_expiry_report` (subjects, issuers, not-after; never a private key).
+- [x] P4.9 Read-only users and groups: `list_opnsense_users`, `list_opnsense_groups` (password hashes and API keys redacted, with pinning tests).
+- [x] P4.10 os-frr read-only routing diagnostics, the one plugin in v1.0 scope (spec §1): `list_opnsense_frr_bgp_neighbors`, `list_opnsense_frr_routes`, refused cleanly when the plugin is absent.
+- [x] P4.11 Pagination (`limit`/`offset`/`max_bytes`) and the redaction-contract sentence on every new list tool. `every_tool_description_states_the_redaction_contract` and `scripts/parity-check.sh --phase P4` must stay green.
 - [ ] P4.12 Gate evidence: a live run of each new read on opnsense-lab, and the security reviewer's per-read redaction sign-off.
+
+### P4 — Detailed plan
+
+> **Status: written 2026-12-23 and executed under the maintainer's instruction of that date to complete the plan through P7.** It did not get a separate line-by-line approval. Written against mecmcp v0.40.0, the OPNsense 26.7.5 source, and `GET` probes of opnsense-lab on 2026-12-23 (key names and types only).
+
+**Goal:** add the P4 reads, each paged or bounded, with nothing secret able to reach the output.
+
+**Decisions**
+
+- **D1. Allow-list, not redaction, where rows carry secrets.** On 26.7.5 the user search returns `password`, `otp_seed`, `apikeys`, `authorizedkeys` and `scrambled_password`, and the certificate and CA searches return `prv` and `prv_payload`. Those tools build each row with `mecmcp_redact::FieldAllowlist`. A field OPNsense adds later is dropped, not leaked. The VPN report and FRR neighbours do the same.
+- **D2. Config backups fail closed, line by line.** The body and the device's own `diff -u` go through one line redactor: pure markup passes; `<tag>text</tag>` keeps its text only when the tag is not denylisted and the text is not secret-shaped; every other line's content is replaced. No XML dependency is needed.
+- **D3. Process arguments are dropped.** `top -a` prints full command lines, which can hold credentials. Only the executable name is returned.
+- **D4. FRR absent is a clean refusal.** The endpoints answer 404 without os-frr; the tool says the plugin is not installed.
+- **D5. DHCPv6 is its own tool** (`list_opnsense_dhcpv6_leases`), Kea only. ISC DHCPv6 is a 404 on 26.7.5, and Dnsmasq's one lease table is already returned by `list_opnsense_dhcp_leases`.
+- **D6. `list_opnsense_nat_rules` gains `port_forwards` and `npt`,** closing the P3-Task 6 deferral.
+- **D7. The pf state search must be a `POST`.** A `GET` answers HTTP 200 with an empty page, which reads as "no states".
+
+**Common rules.** List tools take `ListArgs` and return `Page`. Tests use `tests/common/mod.rs`. Each secret-bearing read has a test whose fixture holds a unique marker in every secret field and asserts that no marker appears anywhere in the output. Sabotage each such test once.
+
+#### P4-Task A: `tools/diagnostics.rs`, tests in `tests/diagnostics.rs`
+
+| Function (tool) | Behaviour |
+|---|---|
+| `list_pf_states` (`list_opnsense_pf_states`) | `search_page` on `PF_STATES_SEARCH` |
+| `list_arp`, `list_ndp` (`list_opnsense_arp`, `list_opnsense_ndp`) | `search_page` on `ARP_SEARCH`, `NDP_SEARCH` |
+| `pf_statistics` (`get_opnsense_pf_statistics`) | `GET`; require the `info` object |
+| `list_firewall_log` (`list_opnsense_firewall_log`) | refuse `search_phrase`; refuse `offset + limit` over 1000; `GET FIREWALL_LOG` (the device's default 1000 entries, because the shared client sends no query strings); take rows from `offset`; `total` is null; drop `__spec__` and `__digest__` from each row; newest first |
+| `activity` (`get_opnsense_activity`) | `headers`, and `processes` with allow-listed `PID, THR, USERNAME, PRI, NICE, SIZE, RES, STATE, TIME, WCPU, COMMAND`; `COMMAND` cut to the executable (D3). Kernel threads look like `[idle{idle: cpu0}]`: keep the bracketed name |
+| `carp_status` (`get_opnsense_carp_status`) | `POST VIP_STATUS` with `rowCount: -1`; return `vips` and `carp` |
+
+#### P4-Task B: `tools/vpn.rs` and `tools/services.rs`, tests in `tests/vpn.rs`, `tests/services.rs`
+
+| Function (tool) | Behaviour |
+|---|---|
+| `vpn_report` (`get_opnsense_vpn_report`) | `ipsec` (phase 1 rows, each with `children` from phase 2 by `{"id": name}` for connected rows only), `openvpn`, `wireguard`; every row allow-listed; at most 200 rows each, with `total` and `truncated`. A section that fails with 404 is `{"available": false}`; any other error fails the tool |
+| `list_dhcpv6_leases` (`list_opnsense_dhcpv6_leases`) | Kea when `/dhcpv6/general/enabled` is `"1"`, else `Config` error naming Kea |
+| `list_unbound_overrides` (`list_opnsense_unbound_overrides`) | `host_overrides` and `forwards`, side by side, half of `max_bytes` each |
+| `unbound_stats` (`get_opnsense_unbound_stats`) | `GET`; return `data`; a non-`ok` status is an error |
+| `list_frr_bgp_neighbors` (`list_opnsense_frr_bgp_neighbors`) | `response` is an object keyed by peer; each becomes a row with `neighbor`; allow-listed; refuse `search_phrase` |
+| `list_frr_routes` (`list_opnsense_frr_routes`) | `ipv4` and `ipv6`, side by side |
+
+IPsec phase 1 fields: `name, ikeid, phase1desc, connected, version, local-addrs, remote-addrs, local-id, remote-id, local-class, remote-class, install-time, bytes-in, bytes-out, packets-in, packets-out`. Phase 2: `name, reqid, state, mode, protocol, encr-alg, encr-keysize, integ-alg, dh-group, local-ts, remote-ts, remote-host, phase2desc, install-time, rekey-time, life-time, bytes-in, bytes-out, packets-in, packets-out`. OpenVPN: `id, type, description, status, connected_since, common_name, real_address, virtual_address, virtual_ipv6_address, bytes_received, bytes_sent, data_channel_cipher, is_client`. WireGuard: `if, ifname, name, type, status, peer-status, public-key, endpoint, listen-port, allowed-ips, latest-handshake-epoch, latest-handshake-age, transfer-rx, transfer-tx, persistent-keepalive`. BGP: `neighbor, nbrDesc, remoteAs, localAs, nbrExternalLink, nbrInternalLink, hostLocal, hostForeign, portForeign, remoteRouterId, localRouterId, bgpState, bgpTimerUpString, bgpTimerUpMsec, addressFamilyInfo, lastResetDueTo, connectionsEstablished, connectionsDropped`.
+
+#### P4-Task C: `tools/backup.rs` and `tools/identity.rs`, tests in `tests/backup.rs`, `tests/identity.rs`
+
+| Function (tool) | Behaviour |
+|---|---|
+| `validate_backup_id` | `config-` + digits, `.`, `_` + `.xml`, at most 64 bytes; anything else is a `Config` error before any request |
+| `list_config_backups` (`list_opnsense_config_backups`) | refuse `search_phrase`; `items` through `page_slice` |
+| `config_backup` (`get_opnsense_config_backup`) | `BackupArgs { device, backup, offset_line, max_bytes }`; `get_text`; redact (D2); return `lines` from `offset_line`, `total_lines`, `next_offset_line`. An empty body is "no such backup": the device answers an unknown id with HTTP 200 and nothing |
+| `config_backup_diff` (`get_opnsense_config_backup_diff`) | `BackupDiffArgs { device, older, newer, max_bytes }`; unescape HTML entities; redact (D2) after the `+`, `-` or space prefix; keep `@@`, `---`, `+++` lines. The device answers an unknown id and an empty diff the same way, so check both ids against the list first |
+| `cert_expiry_report` (`get_opnsense_cert_expiry_report`) | certificates and CAs; allow-list `uuid, refid, descr, name, commonname, caref, cert_type, key_type, digest, valid_from, valid_to, in_use, refcount`; add `kind`, integer `days_remaining` and `expired` from `valid_to` (Unix seconds); soonest first; unparseable dates sort first with null |
+| `list_users` (`list_opnsense_users`) | allow-list `uuid, uid, name, disabled, scope, expires, comment, descr, email, shell, language, group_memberships, %group_memberships, is_admin, shell_warning`; add booleans `has_otp`, `has_api_access`, `has_authorized_keys` |
+| `list_groups` (`list_opnsense_groups`) | allow-list `uuid, gid, name, scope, description, priv, %priv, member, %member, source_networks` |
+
+#### P4-Task D: wiring
+
+Register the 19 tools in `server/mod.rs` and `TOOL_NAMES`; `port_forwards` and `npt` in `list_nat_rules`; README, CHANGELOG, OPERATIONS; audit coverage and the redaction-contract test green; `parity-check --phase P4`.
+
+#### P4-Task E: live gate
+
+Install os-frr on opnsense-lab, extend `scripts/live/calls/reads.json`, run every new read, record the results here, and review each read's redaction.
+
+**Results, 2026-12-23, `test-labmode-opns` against opnsense-lab (26.7.5):**
+
+- os-frr was installed through `POST /api/core/firmware/install/os-frr` (it upgraded `pkg` first). It is not in the `baseline-seeded` snapshot, so a rollback removes it.
+- All 37 calls in `scripts/live/calls/reads.json` pass. The first run failed one: the shared redactor masked `has_api_keys` and would have masked `pwd_changed_at` by name. The flag is now `has_api_access`, the timestamp is dropped, and a test checks every user and certificate field name.
+- Redaction: the output of 13 tools (every line of the newest backup, every adjacent backup diff, users, groups, certificates, activity, VPN, CARP, pf counters, Unbound, FRR, NAT, firewall log; 308 KB) was compared on the dev host with the 10 distinct secret values in the three newest real backups (`password`, `apikeys`, `authorizedkeys`, `crt`, `prv`, `user_apitoken`). None appeared. A control value (the hostname) was found, so the comparison works.
+- Not proven live, because the lab has none: rows for IPsec, OpenVPN, WireGuard, CARP, BGP neighbours, FRR routes, DHCPv6 leases, Unbound overrides and NPT. Those shapes rest on the OPNsense source and mock tests.
+- Re-run after the review fixes (searches matched on visible fields only, CDATA backup diffs refused, bounds measured as returned): 37 of 37 pass, and the leak comparison is again empty.
+- Still open: the security reviewer's per-read sign-off (P4.12).
+
 
 ## P5 — Write breadth
 
 **Owner:** engineer. The security reviewer gates the phase.
 **Gate (spec §4):** each write is applied, verified and rolled back live. The auto-revert is proven by letting a confirm window lapse.
 
-- [ ] P5.1 Write the detailed plan for this phase (writing-plans format) against the code as it stands after the previous gate, append it to this file, and get the reviewer's approval.
+- [x] P5.1 Write the detailed plan for this phase (writing-plans format) against the code as it stands after the previous gate, append it to this file, and get the reviewer's approval.
 - [ ] P5.2 NAT change sets: port-forward (destination NAT; confirm the 26.7 controller live), outbound, 1:1 and NPT. For each: a `ResourceKind` variant, writable fields, pre-image, rollback, commit verb and fingerprint coverage.
 - [ ] P5.3 Static-route change sets.
 - [ ] P5.4 VLAN and VIP change sets.
@@ -10329,6 +10401,33 @@ The `action_count` key and the `rollback_failures` rendering are as the code bui
 - [ ] P5.7 The mecmcp-policy block in devices.json (spec §3.2, as rustpanosmcp does): `DeviceRegistry` moves from `FileInventory<Device, ()>` to a policy type, and the policy gates change-set creation.
 - [ ] P5.8 Startup reconciliation of interrupted or partial applies (spec §3.3): change sets left `Applying` are reconciled against the device's pre-image at start. Add the `state resolve` subcommand (spec §3.2), and delete the `subcommand|only-junos|state|P5` allowlist entry.
 - [ ] P5.9 Gate evidence: each write applied, verified and rolled back on opnsense-lab; a filter change applied with a short window that is left to lapse, with the auto-revert observed; the security reviewer's sign-off.
+
+### P5 — Detailed plan
+
+**Status:** executed under the maintainer's instruction to complete the plan through P7. It did not get separate line-by-line approval; the phase gate still needs the security reviewer.
+
+**Deviation from P5.6 (confirmed live on 26.7.5, 2026-12-23).** `POST /api/firewall/filter/savepoint` and `/cancelRollback/{rev}` answer 404 "Endpoint not found", and the 26.7.5 source has no savepoint, revert timer or revision argument on `apply`. The device can no longer revert by itself. The confirm window is therefore enforced by this server. Its limit must be stated in the tool descriptions and in OPERATIONS.md: if the applied rule cuts this server off from the device, the revert cannot reach it either. The server keeps retrying and says so in status.
+
+**Decisions**
+
+- **D1 One table, not one method per kind.** `ResourceKind::spec()` returns a `KindSpec` (noun, commit verb, body envelope, label field, search/get/add/set/del/commit paths, writable and required fields). The client's per-kind methods collapse into generic ones. `fingerprint` covers every kind in the table.
+- **D2 Kinds:** `alias`, `rule`, `port_forward`, `outbound_nat`, `one_to_one_nat`, `npt`, `route`, `vlan`, `vip`, `dhcp_host` (Dnsmasq, the backend P4 detected on the lab). Kea reservations are not included: no lab device runs Kea, so the gate could not prove them.
+- **D3 Updates of the new kinds send the whole object.** The VLAN, VIP and route `set` actions read fields the caller did not post: a partial update can rename a VLAN device, blank a VIP address or queue a route for deletion. At creation the staged body is merged over the flattened pre-image, so the approver sees and the digest binds exactly what is sent. Alias and rule updates keep their P3-proven partial form.
+- **D4 VIPs: no CARP and no password.** A CARP VIP needs a password, which must never enter a preview, a pre-image or the state file. `password` is dropped on read, is not writable, and any create, update or delete touching `mode: carp` is refused.
+- **D5 A create must be findable.** After a timeout, a create is looked up by its label. A create whose label already exists in its collection is refused at planning, because rollback could otherwise delete the older object. A create with no label reconciles as "unknown", never as "not applied".
+- **D6 Confirm window:** `rule` only, as the design says; refused for every other kind. Omitted means `--commit-confirm-default-mins`, `0` opts out, `1..=1440` overrides, matching rustjunosmcp. It needs `--state-file`; without one a window is refused, since a restart would lose the revert.
+- **D7 The window lives in the change-set record.** The record stays `applying` with a `task_id` holding the deadline and the created UUIDs. mecmcp keeps such a record across a restart, so startup resumes the timer, or reverts at once if the deadline passed. `operation_id` is the change-set id. While a window is open, every other apply on that device is refused.
+- **D8 Startup never guesses.** An `applying` record with no handle was interrupted mid-apply. If every touched object still matches its pre-image and the plan has no create, it is recorded `failed`. Otherwise it stays `applying`, is logged, and needs `state resolve`. Startup writes to the device only for a lapsed confirm window.
+- **D9 `state resolve`** settles change sets, since this server stores no mecmcp operations. Same flags and confirmation string as rustjunosmcp. It refuses while a server holds the state file.
+- **D10 Policy fails closed.** With no `policy` for a device, change-set creation is refused, as rustpanosmcp does. Entries are `mecmcp-policy` allow-list prefixes over `<operation> <kind>`, for example `create rule` or `update`. Checked again at apply.
+
+**Tasks**
+
+- [ ] **P5-A Kinds** (`changeset/*`, `client.rs`, `endpoints.rs`, `tools/changeset.rs`): D1 to D5. Tests per kind: create, update and delete against the mock device with the exact path and envelope; rollback of each; unknown field refused; fingerprint changes when any one collection changes. Tests for D3 (unsent fields arrive unchanged), D4 (a password never appears in the pre-image or preview) and D5 (duplicate label refused; a timed-out unlabelled create is reported unknown).
+- [ ] **P5-B Confirm window and recovery** (`server/`, `startup.rs`, `cli.rs`, `main.rs`, `state_cmd.rs`): D6 to D9. Tests: lapse reverts and records `failed`; confirm keeps; cancel reverts; confirm after lapse refused; restart before and after the deadline; revert failure retried and visible in status; a second apply refused while a window is open; `state resolve` refuses a wrong confirmation, a settled record and a running server.
+- [ ] **P5-C Policy** (`inventory.rs`, `policy.rs`): D10. Tests: absent policy refuses, prefix allows, other operation refused, malformed entry refuses the load.
+- [ ] **P5-D Wiring and docs:** tool descriptions, README, OPERATIONS.md, CHANGELOG, `packaging/examples/devices.example.json`, allowlist entry `subcommand|only-junos|state|P5` removed, `parity-check --phase P5`.
+- [ ] **P5-E Live gate** on opnsense-lab: each kind created, updated, deleted and rolled back, with the fingerprint equal to the baseline afterwards; one filter change left to lapse, with the revert observed on the device. NAT, route, VLAN and VIP probes use documentation addresses and disabled or unassigned objects, so the management path is not touched.
 
 ## P6 — Direct-commit operations
 

@@ -21,6 +21,13 @@ has been released yet, so everything is under Unreleased.
 
 ### Added
 
+- Nineteen read tools: pf states and counters, ARP and NDP, the firewall log,
+  process activity, CARP status, a VPN report (IPsec, OpenVPN, WireGuard), DHCPv6
+  leases, Unbound overrides and statistics, config.xml backups with a redacted body
+  and diff, a certificate expiry report, users and groups, and FRR BGP neighbours
+  and routes (with os-frr). User, certificate, VPN and BGP rows are built from an
+  allow-list of fields, so a secret field cannot reach the output.
+- `list_opnsense_nat_rules` also returns `port_forwards` and `npt`.
 - `--feed-origin` (repeatable): lets change sets create `urltable` aliases for a
   mecfeedmcp feed. Every URL must be https on a configured origin with an exact
   `/feeds/opnsense-url-table/{address,prefix,domain}` path, and `updatefreq` is

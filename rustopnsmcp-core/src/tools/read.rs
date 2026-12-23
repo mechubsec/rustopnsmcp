@@ -1,9 +1,10 @@
-//! The nine read tools.
+//! The configuration and status read tools.
 //!
 //! Each function is transport-independent: it takes an already-resolved
 //! [`OpnsenseClient`] and returns JSON, so the MCP wiring in the binary crate
 //! is the only place that knows about `rmcp`.
 
+use crate::changeset::fingerprint::whole_collection;
 use crate::client::OpnsenseClient;
 use crate::endpoints;
 use crate::error::OpnsenseError;
@@ -156,7 +157,7 @@ fn search_body(args: &ListArgs, page: &PageRequest) -> serde_json::Value {
 
 /// Refuse `search_phrase` on a tool whose endpoint cannot search, instead of
 /// ignoring it.
-fn refuse_search_phrase(args: &ListArgs, tool: &str) -> Result<(), OpnsenseError> {
+pub(crate) fn refuse_search_phrase(args: &ListArgs, tool: &str) -> Result<(), OpnsenseError> {
     if args.search_phrase.is_some() {
         return Err(OpnsenseError::Config(format!(
             "search_phrase is not supported by {tool}"
@@ -231,7 +232,7 @@ pub fn page_slice(all: Vec<serde_json::Value>, page: &PageRequest) -> Page {
 }
 
 /// Run one `search_*` page and shape it.
-async fn search_page(
+pub(crate) async fn search_page(
     client: &OpnsenseClient,
     path: &str,
     args: &ListArgs,
@@ -242,7 +243,52 @@ async fn search_page(
     Ok(page_from(parsed.rows, parsed.total, page))
 }
 
-fn to_json(page: &Page) -> Result<serde_json::Value, OpnsenseError> {
+/// [`search_page`] for a collection whose rows hold secrets.
+///
+/// The device matches a phrase against every field of a row, hidden ones
+/// included, so `total` would confirm a guessed secret one prefix at a time.
+/// The phrase is therefore never sent: rows are projected and redacted first,
+/// then matched here (every word, any field, ignoring case, as the device does).
+pub(crate) async fn search_visible(
+    client: &OpnsenseClient,
+    path: &str,
+    args: &ListArgs,
+    page: &PageRequest,
+    project: impl Fn(&serde_json::Value) -> serde_json::Value,
+) -> Result<Page, OpnsenseError> {
+    let phrase = args.search_phrase.as_deref().unwrap_or_default();
+    let words: Vec<String> = phrase.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        // Projected before paging, so the byte bound measures what is returned.
+        let raw = client.post(path, &search_body(args, page)).await?;
+        let parsed = SearchResponse::parse(&raw)?;
+        let rows = parsed.rows.iter().map(project).collect();
+        return Ok(page_from(rows, parsed.total, page));
+    }
+    let mut rows: Vec<serde_json::Value> = whole_collection(client, path)
+        .await?
+        .iter()
+        .map(project)
+        .collect();
+    rows.iter_mut().for_each(mecmcp_redact::redact_json_value);
+    rows.retain(|row| {
+        let fields: Vec<String> = row
+            .as_object()
+            .into_iter()
+            .flat_map(|object| object.values())
+            .map(|value| match value {
+                serde_json::Value::String(text) => text.to_lowercase(),
+                other => other.to_string().to_lowercase(),
+            })
+            .collect();
+        words
+            .iter()
+            .all(|word| fields.iter().any(|field| field.contains(word)))
+    });
+    Ok(page_slice(rows, page))
+}
+
+pub(crate) fn to_json(page: &Page) -> Result<serde_json::Value, OpnsenseError> {
     serde_json::to_value(page).map_err(|error| OpnsenseError::Malformed(error.to_string()))
 }
 
@@ -432,7 +478,7 @@ pub async fn list_aliases(
     args: &ListArgs,
 ) -> Result<serde_json::Value, OpnsenseError> {
     let page = page_request(args)?;
-    to_json(&search_page(client, endpoints::ALIASES_SEARCH, args, &page).await?)
+    to_json(&search_visible(client, endpoints::ALIASES_SEARCH, args, &page, Clone::clone).await?)
 }
 
 /// `list_opnsense_routes`: static routes, one page.
@@ -473,7 +519,7 @@ impl DhcpBackend {
 }
 
 /// Whether a backend's settings say it is enabled; an absent (404) endpoint counts as not enabled.
-async fn backend_enabled(
+pub(crate) async fn backend_enabled(
     client: &OpnsenseClient,
     path: &str,
     pointer: &str,
@@ -560,30 +606,36 @@ pub async fn list_dhcp_leases(
     Ok(serde_json::Value::Object(result))
 }
 
-/// `list_opnsense_nat_rules`: outbound and 1:1 NAT rules, one page each.
+/// `list_opnsense_nat_rules`: every kind of NAT rule, one page each.
 ///
-/// OPNsense splits NAT across two controllers with no combined listing
-/// endpoint, so this tool fetches both and returns them side by side rather
-/// than making a caller learn the split to see NAT at all.
+/// OPNsense splits NAT across four controllers with no combined listing
+/// endpoint, so this tool fetches all of them and returns them side by side
+/// rather than making a caller learn the split to see NAT at all.
 ///
 /// # Errors
-/// As [`list_firewall_rules`], for either sub-request.
+/// As [`list_firewall_rules`], for any sub-request.
 pub async fn list_nat_rules(
     client: &OpnsenseClient,
     args: &ListArgs,
 ) -> Result<serde_json::Value, OpnsenseError> {
+    const COLLECTIONS: [(&str, &str); 4] = [
+        ("outbound", endpoints::NAT_OUTBOUND_SEARCH),
+        ("one_to_one", endpoints::NAT_ONE_TO_ONE_SEARCH),
+        ("port_forwards", endpoints::NAT_PORT_FORWARD_SEARCH),
+        ("npt", endpoints::NAT_NPT_SEARCH),
+    ];
     let page = page_request(args)?;
-    // Two collections share one result, so each gets half the byte budget.
-    let half = PageRequest {
-        max_bytes: page.max_bytes / 2,
+    // The collections share one result, so each gets an equal byte budget.
+    let share = PageRequest {
+        max_bytes: page.max_bytes / COLLECTIONS.len(),
         ..page
     };
-    let outbound = search_page(client, endpoints::NAT_OUTBOUND_SEARCH, args, &half).await?;
-    let one_to_one = search_page(client, endpoints::NAT_ONE_TO_ONE_SEARCH, args, &half).await?;
-    Ok(serde_json::json!({
-        "outbound": to_json(&outbound)?,
-        "one_to_one": to_json(&one_to_one)?,
-    }))
+    let mut result = serde_json::Map::new();
+    for (name, path) in COLLECTIONS {
+        let listed = search_page(client, path, args, &share).await?;
+        result.insert(name.to_owned(), to_json(&listed)?);
+    }
+    Ok(serde_json::Value::Object(result))
 }
 
 #[cfg(test)]

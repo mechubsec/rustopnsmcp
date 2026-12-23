@@ -34,7 +34,9 @@ use rustopnsmcp_core::{
     client::OpnsenseClient,
     error::OpnsenseError,
     inventory::DeviceRegistry,
-    tools::{WRITE_TOOLS, changeset, feed, fleet, read},
+    tools::{
+        WRITE_TOOLS, backup, changeset, diagnostics, feed, fleet, identity, read, services, vpn,
+    },
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -48,8 +50,7 @@ const RESULT_LIMITS: ResultLimits = ResultLimits {
 /// This server's extensions to `mecmcp-redact`'s generic denylist-and-shape
 /// scan.
 ///
-/// Empty today: none of OPNsense's nine read-tool resources or two
-/// mutable-resource kinds (aliases, filter rules) has a field name that both
+/// Empty today: none of the resources the read and change-set tools return has a field name that both
 /// collides with the generic denylist by substring and is not a secret, and
 /// none embeds a vendor-rendered body the generic scan cannot see into. A
 /// `const` is declared anyway, matching every other vendor server in this
@@ -800,8 +801,8 @@ impl OpnsenseServer {
 
     #[tool(
         name = "list_opnsense_nat_rules",
-        description = "OPNsense outbound and 1:1 NAT rules, side by side. Port forwards \
-                       (destination NAT) are NOT included. \
+        description = "OPNsense NAT rules, side by side: outbound, 1:1, port_forwards \
+                       (destination NAT) and npt (IPv6 prefix translation). \
                        One page per call: limit (1-1000, default 200), offset (a multiple of \
                        limit), and max_bytes (1024-507904) bound the result; next_offset is \
                        null on the last page. \
@@ -877,6 +878,490 @@ impl OpnsenseServer {
             "list_opnsense_dhcp_leases",
             &device,
             move |client| async move { read::list_dhcp_leases(&client, &args).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "list_opnsense_pf_states",
+        description = "OPNsense live pf state table, optionally filtered by \
+                       search_phrase (an address, a network, or text). One page per \
+                       call: limit (1-1000, default 200), offset (a multiple of limit), \
+                       and max_bytes (1024-507904) bound the result; next_offset is \
+                       null on the last page. Output is redacted: values matching known \
+                       secret patterns (API keys and secrets, pre-shared keys, private \
+                       keys, certificates, password hashes) are replaced before being \
+                       returned, and device-sourced content is marked as untrusted."
+    )]
+    async fn list_opnsense_pf_states(
+        &self,
+        Parameters(args): Parameters<read::ListArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let device = args.device.clone();
+        self.read_device(
+            &context,
+            "list_opnsense_pf_states",
+            &device,
+            move |client| async move { diagnostics::list_pf_states(&client, &args).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "list_opnsense_arp",
+        description = "OPNsense ARP table (IPv4 neighbours), optionally filtered by \
+                       search_phrase. One page per call: limit (1-1000, default 200), \
+                       offset (a multiple of limit), and max_bytes (1024-507904) bound \
+                       the result; next_offset is null on the last page. Output is \
+                       redacted: values matching known secret patterns (API keys and \
+                       secrets, pre-shared keys, private keys, certificates, password \
+                       hashes) are replaced before being returned, and device-sourced \
+                       content is marked as untrusted."
+    )]
+    async fn list_opnsense_arp(
+        &self,
+        Parameters(args): Parameters<read::ListArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let device = args.device.clone();
+        self.read_device(
+            &context,
+            "list_opnsense_arp",
+            &device,
+            move |client| async move { diagnostics::list_arp(&client, &args).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "list_opnsense_ndp",
+        description = "OPNsense NDP table (IPv6 neighbours), optionally filtered by \
+                       search_phrase. One page per call: limit (1-1000, default 200), \
+                       offset (a multiple of limit), and max_bytes (1024-507904) bound \
+                       the result; next_offset is null on the last page. Output is \
+                       redacted: values matching known secret patterns (API keys and \
+                       secrets, pre-shared keys, private keys, certificates, password \
+                       hashes) are replaced before being returned, and device-sourced \
+                       content is marked as untrusted."
+    )]
+    async fn list_opnsense_ndp(
+        &self,
+        Parameters(args): Parameters<read::ListArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let device = args.device.clone();
+        self.read_device(
+            &context,
+            "list_opnsense_ndp",
+            &device,
+            move |client| async move { diagnostics::list_ndp(&client, &args).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "get_opnsense_pf_statistics",
+        description = "OPNsense pf counters: state table, source tracking, match and \
+                       drop reasons, and limit counters. Output is redacted: values \
+                       matching known secret patterns (API keys and secrets, pre-shared \
+                       keys, private keys, certificates, password hashes) are replaced \
+                       before being returned, and device-sourced content is marked as \
+                       untrusted."
+    )]
+    async fn get_opnsense_pf_statistics(
+        &self,
+        Parameters(args): Parameters<read::DeviceArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        self.read_device(
+            &context,
+            "get_opnsense_pf_statistics",
+            &args.device,
+            |client| async move { diagnostics::pf_statistics(&client).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "list_opnsense_firewall_log",
+        description = "OPNsense firewall log, newest entry first. Reaches back at most \
+                       1000 entries (offset + limit); total is null because the device \
+                       does not report one, and entries logged between two calls shift \
+                       the pages. One page per call: limit (1-1000, default 200), \
+                       offset (a multiple of limit), and max_bytes (1024-507904) bound \
+                       the result; next_offset is null on the last page. Output is \
+                       redacted: values matching known secret patterns (API keys and \
+                       secrets, pre-shared keys, private keys, certificates, password \
+                       hashes) are replaced before being returned, and device-sourced \
+                       content is marked as untrusted."
+    )]
+    async fn list_opnsense_firewall_log(
+        &self,
+        Parameters(args): Parameters<read::ListArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let device = args.device.clone();
+        self.read_device(
+            &context,
+            "list_opnsense_firewall_log",
+            &device,
+            move |client| async move { diagnostics::list_firewall_log(&client, &args).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "get_opnsense_activity",
+        description = "OPNsense process activity (top). Command arguments are never \
+                       returned, only the executable, because arguments can hold \
+                       credentials. Output is redacted: values matching known secret \
+                       patterns (API keys and secrets, pre-shared keys, private keys, \
+                       certificates, password hashes) are replaced before being \
+                       returned, and device-sourced content is marked as untrusted."
+    )]
+    async fn get_opnsense_activity(
+        &self,
+        Parameters(args): Parameters<read::DeviceArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        self.read_device(
+            &context,
+            "get_opnsense_activity",
+            &args.device,
+            |client| async move { diagnostics::activity(&client).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "get_opnsense_carp_status",
+        description = "OPNsense CARP and virtual IP status, with demotion level and \
+                       maintenance mode. Output is redacted: values matching known \
+                       secret patterns (API keys and secrets, pre-shared keys, private \
+                       keys, certificates, password hashes) are replaced before being \
+                       returned, and device-sourced content is marked as untrusted."
+    )]
+    async fn get_opnsense_carp_status(
+        &self,
+        Parameters(args): Parameters<read::DeviceArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        self.read_device(
+            &context,
+            "get_opnsense_carp_status",
+            &args.device,
+            |client| async move { diagnostics::carp_status(&client).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "get_opnsense_vpn_report",
+        description = "OPNsense VPN report: IPsec security associations with their \
+                       children, OpenVPN sessions, and WireGuard interfaces and peers. \
+                       At most 200 rows per section; truncated says when there were \
+                       more. Pre-shared and private keys are never returned. Output is \
+                       redacted: values matching known secret patterns (API keys and \
+                       secrets, pre-shared keys, private keys, certificates, password \
+                       hashes) are replaced before being returned, and device-sourced \
+                       content is marked as untrusted."
+    )]
+    async fn get_opnsense_vpn_report(
+        &self,
+        Parameters(args): Parameters<read::DeviceArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        self.read_device(
+            &context,
+            "get_opnsense_vpn_report",
+            &args.device,
+            |client| async move { vpn::vpn_report(&client).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "list_opnsense_dhcpv6_leases",
+        description = "OPNsense DHCPv6 leases from Kea, optionally filtered by \
+                       search_phrase. Refused when Kea DHCPv6 is not enabled; Dnsmasq \
+                       leases of both families are in list_opnsense_dhcp_leases. One \
+                       page per call: limit (1-1000, default 200), offset (a multiple \
+                       of limit), and max_bytes (1024-507904) bound the result; \
+                       next_offset is null on the last page. Output is redacted: values \
+                       matching known secret patterns (API keys and secrets, pre-shared \
+                       keys, private keys, certificates, password hashes) are replaced \
+                       before being returned, and device-sourced content is marked as \
+                       untrusted."
+    )]
+    async fn list_opnsense_dhcpv6_leases(
+        &self,
+        Parameters(args): Parameters<read::ListArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let device = args.device.clone();
+        self.read_device(
+            &context,
+            "list_opnsense_dhcpv6_leases",
+            &device,
+            move |client| async move { services::list_dhcpv6_leases(&client, &args).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "list_opnsense_unbound_overrides",
+        description = "OPNsense Unbound DNS host overrides (with their aliases) and \
+                       query forwards, side by side, optionally filtered by \
+                       search_phrase. One page per call: limit (1-1000, default 200), \
+                       offset (a multiple of limit), and max_bytes (1024-507904) bound \
+                       the result; next_offset is null on the last page. Output is \
+                       redacted: values matching known secret patterns (API keys and \
+                       secrets, pre-shared keys, private keys, certificates, password \
+                       hashes) are replaced before being returned, and device-sourced \
+                       content is marked as untrusted."
+    )]
+    async fn list_opnsense_unbound_overrides(
+        &self,
+        Parameters(args): Parameters<read::ListArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let device = args.device.clone();
+        self.read_device(
+            &context,
+            "list_opnsense_unbound_overrides",
+            &device,
+            move |client| async move { services::list_unbound_overrides(&client, &args).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "get_opnsense_unbound_stats",
+        description = "OPNsense Unbound DNS resolver statistics per thread and in \
+                       total. Output is redacted: values matching known secret patterns \
+                       (API keys and secrets, pre-shared keys, private keys, \
+                       certificates, password hashes) are replaced before being \
+                       returned, and device-sourced content is marked as untrusted."
+    )]
+    async fn get_opnsense_unbound_stats(
+        &self,
+        Parameters(args): Parameters<read::DeviceArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        self.read_device(
+            &context,
+            "get_opnsense_unbound_stats",
+            &args.device,
+            |client| async move { services::unbound_stats(&client).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "list_opnsense_config_backups",
+        description = "OPNsense config.xml backups kept on the device, newest first: \
+                       id, time, user, description and size. One page per call: limit \
+                       (1-1000, default 200), offset (a multiple of limit), and \
+                       max_bytes (1024-507904) bound the result; next_offset is null on \
+                       the last page. Output is redacted: values matching known secret \
+                       patterns (API keys and secrets, pre-shared keys, private keys, \
+                       certificates, password hashes) are replaced before being \
+                       returned, and device-sourced content is marked as untrusted."
+    )]
+    async fn list_opnsense_config_backups(
+        &self,
+        Parameters(args): Parameters<read::ListArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let device = args.device.clone();
+        self.read_device(
+            &context,
+            "list_opnsense_config_backups",
+            &device,
+            move |client| async move { backup::list_config_backups(&client, &args).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "get_opnsense_config_backup",
+        description = "One OPNsense config.xml backup, by the id \
+                       list_opnsense_config_backups returns, as lines from offset_line. \
+                       Passwords, keys, certificates, hashes and any line that is not a \
+                       plain element are replaced, so this is for reading and not for \
+                       restoring. Output is redacted: values matching known secret \
+                       patterns (API keys and secrets, pre-shared keys, private keys, \
+                       certificates, password hashes) are replaced before being \
+                       returned, and device-sourced content is marked as untrusted."
+    )]
+    async fn get_opnsense_config_backup(
+        &self,
+        Parameters(args): Parameters<backup::BackupArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let device = args.device.clone();
+        self.read_device(
+            &context,
+            "get_opnsense_config_backup",
+            &device,
+            move |client| async move { backup::config_backup(&client, &args).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "get_opnsense_config_backup_diff",
+        description = "Unified diff between two OPNsense config.xml backups, by the ids \
+                       list_opnsense_config_backups returns. A changed secret shows as \
+                       a changed line with its value replaced. Output is redacted: \
+                       values matching known secret patterns (API keys and secrets, \
+                       pre-shared keys, private keys, certificates, password hashes) \
+                       are replaced before being returned, and device-sourced content \
+                       is marked as untrusted."
+    )]
+    async fn get_opnsense_config_backup_diff(
+        &self,
+        Parameters(args): Parameters<backup::BackupDiffArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let device = args.device.clone();
+        self.read_device(
+            &context,
+            "get_opnsense_config_backup_diff",
+            &device,
+            move |client| async move { backup::config_backup_diff(&client, &args).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "get_opnsense_cert_expiry_report",
+        description = "OPNsense certificates and certificate authorities by expiry, \
+                       soonest first, with days_remaining. Certificate bodies and \
+                       private keys are never returned. Output is redacted: values \
+                       matching known secret patterns (API keys and secrets, pre-shared \
+                       keys, private keys, certificates, password hashes) are replaced \
+                       before being returned, and device-sourced content is marked as \
+                       untrusted."
+    )]
+    async fn get_opnsense_cert_expiry_report(
+        &self,
+        Parameters(args): Parameters<read::DeviceArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        self.read_device(
+            &context,
+            "get_opnsense_cert_expiry_report",
+            &args.device,
+            |client| async move { identity::cert_expiry_report(&client).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "list_opnsense_users",
+        description = "OPNsense local users, optionally filtered by search_phrase. \
+                       Whether a user has an OTP seed, API keys or SSH keys is \
+                       reported; the values, and the password hash, are never returned. \
+                       One page per call: limit (1-1000, default 200), offset (a \
+                       multiple of limit), and max_bytes (1024-507904) bound the \
+                       result; next_offset is null on the last page. Output is \
+                       redacted: values matching known secret patterns (API keys and \
+                       secrets, pre-shared keys, private keys, certificates, password \
+                       hashes) are replaced before being returned, and device-sourced \
+                       content is marked as untrusted."
+    )]
+    async fn list_opnsense_users(
+        &self,
+        Parameters(args): Parameters<read::ListArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let device = args.device.clone();
+        self.read_device(
+            &context,
+            "list_opnsense_users",
+            &device,
+            move |client| async move { identity::list_users(&client, &args).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "list_opnsense_groups",
+        description = "OPNsense local groups with their members and privileges, \
+                       optionally filtered by search_phrase. One page per call: limit \
+                       (1-1000, default 200), offset (a multiple of limit), and \
+                       max_bytes (1024-507904) bound the result; next_offset is null on \
+                       the last page. Output is redacted: values matching known secret \
+                       patterns (API keys and secrets, pre-shared keys, private keys, \
+                       certificates, password hashes) are replaced before being \
+                       returned, and device-sourced content is marked as untrusted."
+    )]
+    async fn list_opnsense_groups(
+        &self,
+        Parameters(args): Parameters<read::ListArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let device = args.device.clone();
+        self.read_device(
+            &context,
+            "list_opnsense_groups",
+            &device,
+            move |client| async move { identity::list_groups(&client, &args).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "list_opnsense_frr_bgp_neighbors",
+        description = "OPNsense FRR BGP neighbours and session state. Refused when the \
+                       os-frr plugin is not installed. One page per call: limit \
+                       (1-1000, default 200), offset (a multiple of limit), and \
+                       max_bytes (1024-507904) bound the result; next_offset is null on \
+                       the last page. Output is redacted: values matching known secret \
+                       patterns (API keys and secrets, pre-shared keys, private keys, \
+                       certificates, password hashes) are replaced before being \
+                       returned, and device-sourced content is marked as untrusted."
+    )]
+    async fn list_opnsense_frr_bgp_neighbors(
+        &self,
+        Parameters(args): Parameters<read::ListArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let device = args.device.clone();
+        self.read_device(
+            &context,
+            "list_opnsense_frr_bgp_neighbors",
+            &device,
+            move |client| async move { services::list_frr_bgp_neighbors(&client, &args).await },
+        )
+        .await
+    }
+
+    #[tool(
+        name = "list_opnsense_frr_routes",
+        description = "OPNsense FRR routing table, IPv4 and IPv6 side by side, \
+                       optionally filtered by search_phrase. Refused when the os-frr \
+                       plugin is not installed. One page per call: limit (1-1000, \
+                       default 200), offset (a multiple of limit), and max_bytes \
+                       (1024-507904) bound the result; next_offset is null on the last \
+                       page. Output is redacted: values matching known secret patterns \
+                       (API keys and secrets, pre-shared keys, private keys, \
+                       certificates, password hashes) are replaced before being \
+                       returned, and device-sourced content is marked as untrusted."
+    )]
+    async fn list_opnsense_frr_routes(
+        &self,
+        Parameters(args): Parameters<read::ListArgs>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let device = args.device.clone();
+        self.read_device(
+            &context,
+            "list_opnsense_frr_routes",
+            &device,
+            move |client| async move { services::list_frr_routes(&client, &args).await },
         )
         .await
     }
@@ -1733,7 +2218,7 @@ mod tests {
         }
     }
 
-    /// The twelve read tools, all redacted through the shared
+    /// The device read tools, all redacted through the shared
     /// [`respond::respond_device`] path with [`OPNSENSE_PROFILE`].
     const RESPOND_REDACTED_TOOLS: &[&str] = &[
         "gather_device_facts",
@@ -1747,6 +2232,25 @@ mod tests {
         "list_opnsense_nat_rules",
         "list_opnsense_routes",
         "list_opnsense_dhcp_leases",
+        "list_opnsense_pf_states",
+        "list_opnsense_arp",
+        "list_opnsense_ndp",
+        "get_opnsense_pf_statistics",
+        "list_opnsense_firewall_log",
+        "get_opnsense_activity",
+        "get_opnsense_carp_status",
+        "get_opnsense_vpn_report",
+        "list_opnsense_dhcpv6_leases",
+        "list_opnsense_unbound_overrides",
+        "get_opnsense_unbound_stats",
+        "list_opnsense_config_backups",
+        "get_opnsense_config_backup",
+        "get_opnsense_config_backup_diff",
+        "get_opnsense_cert_expiry_report",
+        "list_opnsense_users",
+        "list_opnsense_groups",
+        "list_opnsense_frr_bgp_neighbors",
+        "list_opnsense_frr_routes",
         "get_opnsense_config_fingerprint",
     ];
 

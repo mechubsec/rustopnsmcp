@@ -154,7 +154,9 @@
   "expect": "ok",
   "keys": [
    "outbound",
-   "one_to_one"
+   "one_to_one",
+   "port_forwards",
+   "npt"
   ]
  },
  {
@@ -181,6 +183,251 @@
   "pointers": {
    "/backend": "^dnsmasq$"
   }
+ },
+ {
+  "name": "pf_states",
+  "tool": "list_opnsense_pf_states",
+  "arguments": {
+   "device": "opnsense-lab",
+   "limit": 5
+  },
+  "expect": "ok",
+  "pointers": {
+   "/limit": "^5$",
+   "/rows/0": "^(?!None$)."
+  }
+ },
+ {
+  "name": "arp",
+  "tool": "list_opnsense_arp",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/rows/0": "^(?!None$)."
+  }
+ },
+ {
+  "name": "ndp",
+  "tool": "list_opnsense_ndp",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "keys": [
+   "rows"
+  ]
+ },
+ {
+  "name": "pf_statistics",
+  "tool": "get_opnsense_pf_statistics",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "keys": [
+   "info"
+  ]
+ },
+ {
+  "name": "firewall_log",
+  "tool": "list_opnsense_firewall_log",
+  "arguments": {
+   "device": "opnsense-lab",
+   "limit": 5
+  },
+  "expect": "ok",
+  "pointers": {
+   "/total": "^None$",
+   "/next_offset": "^5$",
+   "/rows/0/__digest__": "^None$"
+  }
+ },
+ {
+  "name": "firewall_log last page",
+  "tool": "list_opnsense_firewall_log",
+  "arguments": {
+   "device": "opnsense-lab",
+   "limit": 200,
+   "offset": 800
+  },
+  "expect": "ok",
+  "pointers": {
+   "/next_offset": "^None$"
+  }
+ },
+ {
+  "name": "activity",
+  "tool": "get_opnsense_activity",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "keys": [
+   "headers",
+   "processes"
+  ],
+  "pointers": {
+   "/processes/0/COMMAND": "^(?!None$)."
+  }
+ },
+ {
+  "name": "carp_status",
+  "tool": "get_opnsense_carp_status",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "keys": [
+   "vips",
+   "carp"
+  ]
+ },
+ {
+  "name": "vpn_report",
+  "tool": "get_opnsense_vpn_report",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "keys": [
+   "ipsec",
+   "openvpn",
+   "wireguard"
+  ]
+ },
+ {
+  "name": "dhcpv6_leases (Kea is off on the lab)",
+  "tool": "list_opnsense_dhcpv6_leases",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "error"
+ },
+ {
+  "name": "unbound_overrides",
+  "tool": "list_opnsense_unbound_overrides",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "keys": [
+   "host_overrides",
+   "forwards"
+  ]
+ },
+ {
+  "name": "unbound_stats",
+  "tool": "get_opnsense_unbound_stats",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok"
+ },
+ {
+  "name": "config_backups",
+  "tool": "list_opnsense_config_backups",
+  "arguments": {
+   "device": "opnsense-lab",
+   "limit": 2
+  },
+  "expect": "ok",
+  "pointers": {
+   "/rows/0/id": "^config-[0-9._]+\\.xml$"
+  },
+  "save": {
+   "backup_new": "/rows/0/id",
+   "backup_old": "/rows/1/id"
+  }
+ },
+ {
+  "name": "config_backup",
+  "tool": "get_opnsense_config_backup",
+  "arguments": {
+   "device": "opnsense-lab",
+   "backup": "$backup_new",
+   "max_bytes": 4096
+  },
+  "expect": "ok",
+  "pointers": {
+   "/total_lines": "^[0-9]{3,}$",
+   "/next_offset_line": "^[0-9]+$"
+  }
+ },
+ {
+  "name": "config_backup_diff",
+  "tool": "get_opnsense_config_backup_diff",
+  "arguments": {
+   "device": "opnsense-lab",
+   "older": "$backup_old",
+   "newer": "$backup_new"
+  },
+  "expect": "ok",
+  "keys": [
+   "lines",
+   "total_lines",
+   "truncated"
+  ]
+ },
+ {
+  "name": "cert_expiry",
+  "tool": "get_opnsense_cert_expiry_report",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/total": "^3$",
+   "/items/0/days_remaining": "^-?[0-9]+$"
+  }
+ },
+ {
+  "name": "users",
+  "tool": "list_opnsense_users",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/total": "^2$",
+   "/rows/0/password": "^None$",
+   "/rows/0/has_api_access": "^(True|False)$"
+  }
+ },
+ {
+  "name": "groups",
+  "tool": "list_opnsense_groups",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/total": "^1$"
+  }
+ },
+ {
+  "name": "frr_bgp_neighbors",
+  "tool": "list_opnsense_frr_bgp_neighbors",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "keys": [
+   "rows"
+  ]
+ },
+ {
+  "name": "frr_routes",
+  "tool": "list_opnsense_frr_routes",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "keys": [
+   "ipv4",
+   "ipv6"
+  ]
  },
  {
   "name": "fingerprint",

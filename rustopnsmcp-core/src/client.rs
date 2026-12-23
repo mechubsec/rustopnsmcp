@@ -109,10 +109,27 @@ impl OpnsenseClient {
     /// [`OpnsenseError::Http`] for network or protocol errors, and
     /// [`OpnsenseError::Malformed`] for a response that is not valid JSON.
     pub async fn get(&self, path: &str) -> Result<serde_json::Value, OpnsenseError> {
+        let body = self.get_bytes(path, "application/json").await?;
+        serde_json::from_slice(&body).map_err(|error| OpnsenseError::Malformed(error.to_string()))
+    }
+
+    /// Issue a GET for a body that is text, not JSON (a config.xml backup).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::get`], with [`OpnsenseError::Malformed`] for a body that is
+    /// not UTF-8.
+    pub async fn get_text(&self, path: &str) -> Result<String, OpnsenseError> {
+        let body = self.get_bytes(path, "*/*").await?;
+        String::from_utf8(body)
+            .map_err(|_| OpnsenseError::Malformed("response is not UTF-8 text".to_owned()))
+    }
+
+    async fn get_bytes(&self, path: &str, accept: &str) -> Result<Vec<u8>, OpnsenseError> {
         let expanded = expand_path(path, &[])
             .map_err(|error| OpnsenseError::Malformed(format!("bad API path {path}: {error}")))?;
         let request = HttpRequest::with_base_and_path(Method::Get, &self.endpoint, &expanded)?
-            .header("Accept", "application/json")?
+            .header("Accept", accept)?
             .secret_header("Authorization", &self.basic_auth)?;
 
         let response = self.http.send(request).await?;
@@ -121,9 +138,7 @@ impl OpnsenseClient {
         if response.status() >= 300 {
             return Err(Self::upstream_error(response.status(), response.body()));
         }
-
-        serde_json::from_slice(response.body())
-            .map_err(|error| OpnsenseError::Malformed(error.to_string()))
+        Ok(response.body().to_vec())
     }
 
     /// Issue a POST with a JSON body against an absolute API path.
