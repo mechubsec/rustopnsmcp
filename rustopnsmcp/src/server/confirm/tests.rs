@@ -1191,3 +1191,31 @@ async fn a_recreate_whose_answer_was_lost_is_not_repeated() {
     assert_eq!(rig.device.descriptions(), ["original"]);
     assert_eq!(rig.device.requests_to("/addRule"), 1);
 }
+
+/// Another rule of the same change set may look like the deleted one until it
+/// is reverted; taking it for the restored copy would lose the deleted rule.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_the_change_set_edited_is_not_taken_for_the_deleted_one() {
+    let (rig, deleted) = rig_with_one_rule().await;
+    let edited = rig.device.add_rule(rule("other"));
+    let planned = rig
+        .plan(vec![
+            StagedMutation::delete(ResourceKind::Rule, deleted),
+            rename(&edited, "original"),
+        ])
+        .await;
+    rig.apply(&planned, Some(5)).await;
+    // The first pass reaches nothing, so both reverts are still to do.
+    rig.device.down.store(true, Ordering::SeqCst);
+    rig.call(
+        "cancel_opnsense_change_set",
+        json!({"device": DEVICE, "change_set_id": planned.id}),
+    )
+    .await;
+    rig.device.down.store(false, Ordering::SeqCst);
+    rig.wait_for_state(&planned.id, ChangeSetState::Failed)
+        .await;
+    let mut descriptions = rig.device.descriptions();
+    descriptions.sort();
+    assert_eq!(descriptions, ["original", "other"]);
+}

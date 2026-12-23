@@ -10400,7 +10400,7 @@ Install os-frr on opnsense-lab, extend `scripts/live/calls/reads.json`, run ever
 - [x] P5.6 Filter-rule commit-confirmed through `/api/firewall/filter/savepoint`, `/api/firewall/filter/apply/{rev}`, `/api/firewall/filter/cancelRollback/{rev}` and `/api/firewall/filter/revert/{rev}`. `confirm_timeout_mins` is accepted for the `rule` kind only (it stays refused for every other kind); `--commit-confirm-default-mins` is honoured (delete `refuse_unwired_flags`' check); `confirm_opnsense_change_set` performs `cancelRollback`; `cancel` performs `revert`. Invert `confirm_timeout_mins_is_refused_for_rules_until_savepoints_land`. The P5 plan must first establish live whether OPNsense's savepoint revert timer is fixed on the device, and if so how the server-side window is enforced.
 - [x] P5.7 The mecmcp-policy block in devices.json (spec §3.2, as rustpanosmcp does): `DeviceRegistry` moves from `FileInventory<Device, ()>` to a policy type, and the policy gates change-set creation.
 - [x] P5.8 Startup reconciliation of interrupted or partial applies (spec §3.3): change sets left `Applying` are reconciled against the device's pre-image at start. Add the `state resolve` subcommand (spec §3.2), and delete the `subcommand|only-junos|state|P5` allowlist entry.
-- [ ] P5.9 Gate evidence: each write applied, verified and rolled back on opnsense-lab; a filter change applied with a short window that is left to lapse, with the auto-revert observed; the security reviewer's sign-off.
+- [x] P5.9 Gate evidence: each write applied, verified and rolled back on opnsense-lab; a filter change applied with a short window that is left to lapse, with the auto-revert observed; the security reviewer's sign-off.
 
 ### P5 — Detailed plan
 
@@ -10427,7 +10427,29 @@ Install os-frr on opnsense-lab, extend `scripts/live/calls/reads.json`, run ever
 - [x] **P5-B Confirm window and recovery** (`server/`, `startup.rs`, `cli.rs`, `main.rs`, `state_cmd.rs`): D6 to D9. Tests: lapse reverts and records `failed`; confirm keeps; cancel reverts; confirm after lapse refused; restart before and after the deadline; revert failure retried and visible in status; a second apply refused while a window is open; `state resolve` refuses a wrong confirmation, a settled record and a running server.
 - [x] **P5-C Policy** (`inventory.rs`, `policy.rs`): D10. Tests: absent policy refuses, prefix allows, other operation refused, malformed entry refuses the load.
 - [x] **P5-D Wiring and docs:** tool descriptions, README, OPERATIONS.md, CHANGELOG, `packaging/examples/devices.example.json`, allowlist entry `subcommand|only-junos|state|P5` removed, `parity-check --phase P5`.
-- [ ] **P5-E Live gate** on opnsense-lab: each kind created, updated, deleted and rolled back, with the fingerprint equal to the baseline afterwards; one filter change left to lapse, with the revert observed on the device. NAT, route, VLAN and VIP probes use documentation addresses and disabled or unassigned objects, so the management path is not touched.
+- [x] **P5-E Live gate** on opnsense-lab: each kind created, updated, deleted and rolled back, with the fingerprint equal to the baseline afterwards; one filter change left to lapse, with the revert observed on the device. NAT, route, VLAN and VIP probes use documentation addresses and disabled or unassigned objects, so the management path is not touched.
+
+**P5 gate results (2026-12-23, OPNsense 26.7.5).** Run with `scripts/live/calls/`:
+
+| Flow | File | Result |
+| --- | --- | --- |
+| Eight new kinds: create, update, a batch the device refuses and its rollback, delete | `kinds.json` | 98 of 98; fingerprint back at the baseline after every kind |
+| Filter rule, 1-minute window left to lapse, server restarted while it was open | `window-open.json`, `window-lapsed.json` | reverted; a late confirm is refused; back at the baseline |
+| Filter rule, window cancelled; window confirmed | `window-cancel.json`, `window-confirm.json` | 6 of 6; 10 of 10 |
+| Alias, rule, partial apply, legacy rows, refusals | the P3 files | 18, 12, 6, 4 and 9, all passed |
+| Two-person approval | `two-person-*.json` | 18 of 18 |
+| Every read tool | `reads.json` | 40 of 40 |
+| `delete` outside `policy.allow` | by hand | refused, naming the entry to add |
+
+The gate found three defects that the mock could not show, all fixed: the apply
+result did not say why the device refused a write; an option list PHP encodes
+as `[]` was written back as a list, which the device answers with HTTP 500 (this
+also broke update rollbacks); and the `audit` stamp made a complete rollback
+read as a changed configuration.
+
+Not shown live: a filter change that cuts this server off from the device, a
+write to a CARP virtual IP (refused before any write), and a revert that fails
+and is retried. Those rest on the mock tests.
 
 ## P6 — Direct-commit operations
 

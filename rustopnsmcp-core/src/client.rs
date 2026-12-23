@@ -229,7 +229,8 @@ impl OpnsenseClient {
         Ok(spec.uuids_labelled(&rows, label))
     }
 
-    /// Whether a row equal to `prior`, in every writable field, exists.
+    /// Whether a row equal to `prior`, in every writable field, exists
+    /// outside `touched`, the uuids the change set itself wrote to.
     ///
     /// For a retried revert: re-creating a deleted resource gives it a new
     /// uuid, so an attempt whose answer was lost can only be recognised by
@@ -243,12 +244,16 @@ impl OpnsenseClient {
         &self,
         kind: crate::changeset::ResourceKind,
         prior: &serde_json::Value,
+        touched: &std::collections::BTreeSet<&str>,
     ) -> Result<bool, OpnsenseError> {
         use crate::changeset::flatten_for_write;
         let spec = kind.spec();
         let wanted = flatten_for_write(kind, prior);
         let label = spec.label_of(&wanted).unwrap_or_default();
         for uuid in self.find_uuids_by_label(kind, label).await? {
+            if touched.contains(uuid.as_str()) {
+                continue;
+            }
             let live = self.get_item(kind, &uuid).await?;
             if flatten_for_write(kind, &live) == wanted {
                 return Ok(true);

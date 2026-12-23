@@ -288,6 +288,13 @@ impl OpnsenseServer {
         if window.reverting {
             // An earlier pass may have re-created a deleted object and then
             // lost the answer, or this server stopped before recording it.
+            // A rule this change set wrote may look like the deleted one until
+            // its own revert, so it never counts as the restored copy.
+            let touched: BTreeSet<&str> = mutations
+                .iter()
+                .filter_map(StagedMutation::resource_uuid)
+                .chain(window.created.values().map(String::as_str))
+                .collect();
             for (index, mutation) in mutations.iter().enumerate() {
                 let StagedMutation::Delete { uuid, .. } = mutation else {
                     continue;
@@ -295,9 +302,13 @@ impl OpnsenseServer {
                 let Some(prior) = preimage.get(uuid).filter(|_| !reverted.contains(&index)) else {
                     continue;
                 };
-                let restored = client.is_restored(kind, &prior).await.map_err(|error| {
-                    format!("could not check what is already restored: {error}")
-                })?;
+                let restored =
+                    client
+                        .is_restored(kind, &prior, &touched)
+                        .await
+                        .map_err(|error| {
+                            format!("could not check what is already restored: {error}")
+                        })?;
                 if restored {
                     reverted.insert(index);
                 }

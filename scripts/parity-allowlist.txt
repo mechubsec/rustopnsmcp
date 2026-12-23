@@ -90,6 +90,11 @@ file|only-opns|scripts/live/calls/two-person-approver.json|never|rustopnsmcp liv
 file|only-opns|scripts/live/calls/two-person-owner-apply.json|never|rustopnsmcp live-verification and fixture tooling (P3, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/calls/two-person-owner-create.json|never|rustopnsmcp live-verification and fixture tooling (P3, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/calls/two-person-owner-finish.json|never|rustopnsmcp live-verification and fixture tooling (P3, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/kinds.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/window-cancel.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/window-confirm.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/window-lapsed.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/window-open.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/emit-credential.sh|never|rustopnsmcp live-verification and fixture tooling (P3, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/lab-get.sh|never|rustopnsmcp live-verification and fixture tooling (P3, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/make-devices-json.py|never|rustopnsmcp live-verification and fixture tooling (P3, mecmcp#425); not a parity surface
