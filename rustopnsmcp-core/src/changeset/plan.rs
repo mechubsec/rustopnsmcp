@@ -5,6 +5,7 @@ use super::fingerprint::whole_collection;
 use super::preimage::{Preimage, ResourceKind, StagedMutation};
 use super::validate::{canonicalize_mutations, flatten_for_write, validate_locally};
 use crate::client::OpnsenseClient;
+use crate::endpoints;
 use crate::error::OpnsenseError;
 use serde_json::Value;
 
@@ -14,7 +15,8 @@ use serde_json::Value;
 /// [`canonicalize_mutations`] and [`super::check_writable_fields`]. This
 /// then, in order:
 ///
-/// 1. captures the pre-image of every updated and deleted resource;
+/// 1. refuses outbound NAT changes unless the device lists manual rules, then
+///    captures the pre-image of every updated and deleted resource;
 /// 2. completes each update of a kind other than alias and rule with the
 ///    resource's current fields, because those controllers read fields the
 ///    caller did not post (a partial VLAN update can rename the device, a
@@ -30,13 +32,14 @@ use serde_json::Value;
 ///
 /// # Errors
 ///
-/// Returns [`OpnsenseError::WriteRefused`] for a carp VIP or a duplicate
-/// label, the fetch error of any read, and [`OpnsenseError::Malformed`] for a
+/// Returns [`OpnsenseError::WriteRefused`] for hidden outbound NAT rules, a
+/// carp VIP or a duplicate label, the fetch error of any read, and [`OpnsenseError::Malformed`] for a
 /// mutation the pre-image does not cover.
 pub async fn prepare_plan(
     client: &OpnsenseClient,
     mut mutations: Vec<StagedMutation>,
 ) -> Result<(Vec<StagedMutation>, Preimage), OpnsenseError> {
+    refuse_hidden_outbound_nat(client, &mutations).await?;
     let preimage = Preimage::capture(client, &mutations).await?;
     complete_updates(&preimage, &mut mutations);
     refuse_carp(&preimage, &mutations)?;
@@ -44,6 +47,36 @@ pub async fn prepare_plan(
     canonicalize_mutations(&mut mutations);
     validate_locally(&preimage, &mutations)?;
     Ok((mutations, preimage))
+}
+
+/// Refuse outbound NAT changes while the device hides manual rules.
+///
+/// In `automatic` and `disabled` mode the listing leaves out manual rules, so
+/// the fingerprint and the duplicate-label check could not see them.
+async fn refuse_hidden_outbound_nat(
+    client: &OpnsenseClient,
+    mutations: &[StagedMutation],
+) -> Result<(), OpnsenseError> {
+    if !mutations
+        .iter()
+        .any(|mutation| mutation.kind() == ResourceKind::OutboundNat)
+    {
+        return Ok(());
+    }
+    let settings = client.get(endpoints::SOURCE_NAT_SETTINGS).await?;
+    let lists_manual_rules = ["hybrid", "advanced"].iter().any(|mode| {
+        let selected = &settings["filter"]["general"]["snat_mode"][mode]["selected"];
+        selected == 1 || selected == "1" || selected == true
+    });
+    if lists_manual_rules {
+        return Ok(());
+    }
+    Err(OpnsenseError::WriteRefused(
+        "outbound NAT is not in hybrid or manual mode, so the device does not list manual \
+         rules and a change to them could not be checked for drift; change the mode in \
+         OPNsense first"
+            .to_owned(),
+    ))
 }
 
 /// Merge each staged update over the flattened pre-image (D3).

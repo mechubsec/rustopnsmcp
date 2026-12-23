@@ -157,5 +157,8 @@ pub const VIP_SEARCH: &str = "/api/interfaces/vip_settings/search_item";
 /// Dnsmasq DHCP hosts (reservations and host overrides), paginated search.
 pub const DNSMASQ_HOSTS_SEARCH: &str = "/api/dnsmasq/settings/search_host";
 
+/// Outbound NAT settings: `filter.general.snat_mode` (GET).
+pub const SOURCE_NAT_SETTINGS: &str = "/api/firewall/source_nat/get";
+
 /// Default page size for `search_*` endpoints when a tool call omits one.
 pub const DEFAULT_ROW_COUNT: u32 = 200;

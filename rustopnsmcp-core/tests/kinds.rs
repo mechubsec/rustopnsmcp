@@ -908,3 +908,39 @@ async fn a_labelled_create_is_found_by_its_label_when_exactly_one_row_has_it() {
         Reconciled::NotApplied
     );
 }
+
+/// Outside hybrid and manual mode the device leaves manual outbound NAT rules
+/// out of its listing, so a change to one could not be checked for drift.
+#[tokio::test]
+async fn outbound_nat_is_refused_while_the_device_hides_manual_rules() {
+    let settings = |mode: &str| {
+        let selected = |name: &str| json!({"value": name, "selected": u8::from(name == mode)});
+        Reply::Json(json!({"filter": {"general": {"snat_mode": {
+            "automatic": selected("automatic"), "hybrid": selected("hybrid"),
+            "advanced": selected("advanced"), "disabled": selected("disabled"),
+        }}}}))
+    };
+    let create = || {
+        vec![StagedMutation::Create {
+            kind: ResourceKind::OutboundNat,
+            body: json!({"description": "new"}),
+        }]
+    };
+    for (mode, allowed) in [
+        ("automatic", false),
+        ("disabled", false),
+        ("hybrid", true),
+        ("advanced", true),
+    ] {
+        let device = common::mock(vec![
+            (
+                rustopnsmcp_core::endpoints::SOURCE_NAT_SETTINGS,
+                settings(mode),
+            ),
+            (ResourceKind::OutboundNat.spec().search, envelope(json!([]))),
+        ])
+        .await;
+        let planned = prepare_plan(&device.client, create()).await;
+        assert_eq!(planned.is_ok(), allowed, "{mode}: {planned:?}");
+    }
+}
