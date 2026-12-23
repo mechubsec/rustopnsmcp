@@ -10434,13 +10434,34 @@ Install os-frr on opnsense-lab, extend `scripts/live/calls/reads.json`, run ever
 **Owner:** engineer. The security reviewer gates the phase.
 **Gate (spec §4):** each operation is refused without `--allow-direct-commit` and works with it, on opnsense-lab.
 
-- [ ] P6.1 Write the detailed plan for this phase (writing-plans format) against the code as it stands after the previous gate, append it to this file, and get the reviewer's approval.
+- [x] P6.1 Write the detailed plan for this phase (writing-plans format) against the code as it stands after the previous gate, append it to this file, and get the reviewer's approval.
 - [ ] P6.2 mecmcp-device leases: a `mecmcp-device` dependency at the one mecmcp pin, `--device-lease-dir` (default `/var/lib/rustopnsmcp/device-leases`, added to tmpfiles and the unit). Delete the two `until=P6` allowlist entries.
 - [ ] P6.3 `upgrade_opnsense_firmware`: plan (check, available versions, reboot needed) unless `confirm=true`; with `confirm=true`, take a device lease and run update or upgrade and reboot. `DirectCommitPolicy::check` refuses with audit reason `direct_commit_disabled` without the flag.
 - [ ] P6.4 `revert_opnsense_config_backup`: config.xml backup revert, behind the same policy.
 - [ ] P6.5 `update_opnsense_ids_rules`: Suricata rule update, behind the same policy.
 - [ ] P6.6 Add the three names to `TOOL_NAMES` and `WRITE_TOOLS`; `audit_coverage` and `parity-check --phase P6` green. Tests that each tool without the flag produces a `Denied { reason: "direct_commit_disabled" }` audit record.
 - [ ] P6.7 Gate evidence: each tool refused without the flag and working with it on opnsense-lab (the firmware upgrade against the `baseline-seeded` snapshot, reset afterwards).
+
+### P6 — Detailed plan
+
+**Status:** executed under the maintainer's instruction to complete the plan through P7. It did not get separate line-by-line approval; the phase gate still needs the security reviewer. Written against the 26.7.5 source and read-only probes of opnsense-lab on 2026-12-23.
+
+**Decisions**
+
+- **D1 One rule for all three tools.** `confirm` omitted or `false` is a read-only plan and needs no flag. `confirm: true` acts, and needs `--allow-direct-commit`; without the flag it is refused with `direct_commit_disabled` before any request to the device.
+- **D2 The confirm names what was reviewed.** Each plan returns a value the confirm must repeat, and the server re-reads it immediately before acting. A mismatch is refused, so an old plan cannot be confirmed against a device that has moved on.
+- **D3 `upgrade_opnsense_firmware`:** `action` is `check`, `update`, `upgrade` or `reboot`. The plan returns installed and target version, whether a reboot is needed, package counts, the job state (`ready` or `busy`) and the redacted tail of the last job log. `update` and `upgrade` need `expected_target`, and are refused unless the device's last check offers exactly that action and version. The tool starts the job and returns; it never waits, because an update outlives a request. Progress is read by planning again. A `busy` device refuses every action.
+- **D4 `revert_opnsense_config_backup`:** the newest backup is the live configuration (`Config::save` writes both; confirmed by hash on the lab). The plan returns the redacted diff from the newest backup to the requested one, and `newest_backup`. The confirm needs `expected_newest_backup`; any save in between changes it. The revert is refused when the requested backup does not hold this server's own API key id, because it would lock the server out; when it is already the newest; and when either side cannot be diffed safely.
+- **D5 A revert restores the file, not the running services.** OPNsense rewrites `config.xml` and reloads nothing. The tool says so in its description and result, and does not guess at which services to reconfigure.
+- **D6 `update_opnsense_ids_rules`:** the plan lists the rulesets with `enabled` and `modified_local`, and whether IDS is enabled. The confirm is refused when no ruleset is enabled, since the job would then do nothing and still answer `OK`. It starts the job detached (`updateRules/1`; the synchronous form can outlast the 30-second client timeout) and returns. The device reports no result for this job, so the tool says to plan again and compare `modified_local`. Nothing to bind, so D2 does not apply.
+- **D7 Device leases.** `--device-lease-dir` (default as `rustjunosmcp`) holds one `mecmcp-device` lock file per device. A confirmed direct commit takes it, and so does a change-set apply, confirm, cancel or window revert, so two servers that share the directory cannot write to one device at once. A held lease is refused, not waited out.
+- **D8 Change sets and direct commits exclude each other.** A confirmed revert, update, upgrade or reboot is refused while a change set on that device is applying or inside a confirm window.
+
+**Tasks**
+
+- [ ] **P6-A Core** (`tools/firmware.rs`, `tools/ids.rs`, `tools/backup.rs`, `endpoints.rs`, `client.rs`): plan and act functions for the three tools, D2 to D6, against the mock device.
+- [ ] **P6-B Server** (`server/`, `cli.rs`, `startup.rs`, `main.rs`, packaging): register the tools, D1, D7 and D8, audit, README, OPERATIONS.md, CHANGELOG, the two P6 parity allowlist entries removed, `parity-check --phase P6`.
+- [ ] **P6-C Live gate:** each tool refused without the flag, planned, confirmed and verified on opnsense-lab; a stale confirm refused; the revert proven by the fingerprint returning to its value before the change.
 
 ## P7 — Release
 
