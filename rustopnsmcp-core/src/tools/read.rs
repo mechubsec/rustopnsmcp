@@ -1,4 +1,4 @@
-//! The nine read tools.
+//! The configuration and status read tools.
 //!
 //! Each function is transport-independent: it takes an already-resolved
 //! [`OpnsenseClient`] and returns JSON, so the MCP wiring in the binary crate
@@ -560,30 +560,36 @@ pub async fn list_dhcp_leases(
     Ok(serde_json::Value::Object(result))
 }
 
-/// `list_opnsense_nat_rules`: outbound and 1:1 NAT rules, one page each.
+/// `list_opnsense_nat_rules`: every kind of NAT rule, one page each.
 ///
-/// OPNsense splits NAT across two controllers with no combined listing
-/// endpoint, so this tool fetches both and returns them side by side rather
-/// than making a caller learn the split to see NAT at all.
+/// OPNsense splits NAT across four controllers with no combined listing
+/// endpoint, so this tool fetches all of them and returns them side by side
+/// rather than making a caller learn the split to see NAT at all.
 ///
 /// # Errors
-/// As [`list_firewall_rules`], for either sub-request.
+/// As [`list_firewall_rules`], for any sub-request.
 pub async fn list_nat_rules(
     client: &OpnsenseClient,
     args: &ListArgs,
 ) -> Result<serde_json::Value, OpnsenseError> {
+    const COLLECTIONS: [(&str, &str); 4] = [
+        ("outbound", endpoints::NAT_OUTBOUND_SEARCH),
+        ("one_to_one", endpoints::NAT_ONE_TO_ONE_SEARCH),
+        ("port_forwards", endpoints::NAT_PORT_FORWARD_SEARCH),
+        ("npt", endpoints::NAT_NPT_SEARCH),
+    ];
     let page = page_request(args)?;
-    // Two collections share one result, so each gets half the byte budget.
-    let half = PageRequest {
-        max_bytes: page.max_bytes / 2,
+    // The collections share one result, so each gets an equal byte budget.
+    let share = PageRequest {
+        max_bytes: page.max_bytes / COLLECTIONS.len(),
         ..page
     };
-    let outbound = search_page(client, endpoints::NAT_OUTBOUND_SEARCH, args, &half).await?;
-    let one_to_one = search_page(client, endpoints::NAT_ONE_TO_ONE_SEARCH, args, &half).await?;
-    Ok(serde_json::json!({
-        "outbound": to_json(&outbound)?,
-        "one_to_one": to_json(&one_to_one)?,
-    }))
+    let mut result = serde_json::Map::new();
+    for (name, path) in COLLECTIONS {
+        let listed = search_page(client, path, args, &share).await?;
+        result.insert(name.to_owned(), to_json(&listed)?);
+    }
+    Ok(serde_json::Value::Object(result))
 }
 
 #[cfg(test)]

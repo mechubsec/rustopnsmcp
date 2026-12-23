@@ -84,17 +84,7 @@ fn log_rows(count: usize) -> Value {
 
 #[tokio::test]
 async fn firewall_log_slices_from_offset_and_drops_internal_keys() {
-    // The client currently percent-encodes the `?` of `endpoints::firewall_log`
-    // (a defect outside this task); answer the encoded form too so this test
-    // covers the slicing either way.
-    let device = mock(vec![
-        (endpoints::firewall_log(4).leak(), Reply::Json(log_rows(4))),
-        (
-            "/api/diagnostics/firewall/log%3Flimit=4",
-            Reply::Json(log_rows(4)),
-        ),
-    ])
-    .await;
+    let device = mock(vec![(endpoints::FIREWALL_LOG, Reply::Json(log_rows(9)))]).await;
     let out =
         diagnostics::list_firewall_log(&device.client, &args(json!({"limit": 2, "offset": 2})))
             .await
@@ -105,7 +95,7 @@ async fn firewall_log_slices_from_offset_and_drops_internal_keys() {
 }
 
 #[tokio::test]
-async fn firewall_log_refuses_search_phrase_and_the_5000_bound_before_any_request() {
+async fn firewall_log_refuses_search_phrase_and_the_1000_bound_before_any_request() {
     let device = mock(vec![]).await;
     let phrase = args(json!({"search_phrase": "x"}));
     assert!(
@@ -113,31 +103,29 @@ async fn firewall_log_refuses_search_phrase_and_the_5000_bound_before_any_reques
             .await
             .is_err()
     );
-    let over = args(json!({"limit": 1000, "offset": 5000}));
+    let over = args(json!({"limit": 200, "offset": 1000}));
     assert!(
         diagnostics::list_firewall_log(&device.client, &over)
             .await
             .is_err()
     );
-    let ok_edge = args(json!({"limit": 1000, "offset": 3000}));
-    let _ = diagnostics::list_firewall_log(&device.client, &ok_edge).await; // 404 from mock, but sent
-    let seen = device.seen.lock().unwrap();
-    assert_eq!(seen.len(), 1);
-    assert!(seen[0].1.ends_with("limit=4000"), "{}", seen[0].1);
+    assert!(device.seen.lock().unwrap().is_empty());
+
+    let full = mock(vec![(endpoints::FIREWALL_LOG, Reply::Json(log_rows(1000)))]).await;
+    let last = args(json!({"limit": 200, "offset": 800}));
+    let out = diagnostics::list_firewall_log(&full.client, &last)
+        .await
+        .unwrap();
+    assert_eq!(out["rows"].as_array().unwrap().len(), 200);
+    assert!(out["next_offset"].is_null(), "no page past the 1000th");
 }
 
 #[tokio::test]
 async fn firewall_log_non_array_is_an_error() {
-    let device = mock(vec![
-        (
-            endpoints::firewall_log(200).leak(),
-            Reply::Json(json!({"rows": []})),
-        ),
-        (
-            "/api/diagnostics/firewall/log%3Flimit=200",
-            Reply::Json(json!({"rows": []})),
-        ),
-    ])
+    let device = mock(vec![(
+        endpoints::FIREWALL_LOG,
+        Reply::Json(json!({"rows": []})),
+    )])
     .await;
     assert!(
         diagnostics::list_firewall_log(&device.client, &list_args())

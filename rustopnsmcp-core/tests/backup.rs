@@ -17,7 +17,7 @@ const OLDER: &str = "config-1700000000.1.xml";
 const NEWER: &str = "config-1700000100.2.xml";
 
 /// Every secret-bearing form the redactor must stop.
-const MARKERS: [&str; 22] = [
+const MARKERS: [&str; 24] = [
     "MARKPASSWORD",
     "MARKOTP",
     "MARKAPIKEY",
@@ -30,6 +30,8 @@ const MARKERS: [&str; 22] = [
     "MARKPSK",
     "MARKCOMMUNITY",
     "MARKPASSPHRASE",
+    "MARKURLPASS",
+    "MARKCREDENTIAL",
     "MARKCRYPT",
     "MARKLONGTOKEN",
     "MARKMULTILINE",
@@ -75,6 +77,8 @@ fn config_xml() -> String {
     <shared_key>MARKSHARED</shared_key>
     <community>MARKCOMMUNITY</community>
     <passphrase>MARKPASSPHRASE</passphrase>
+    <feedurl>http://u:MARKURLPASS@h.example.org</feedurl>
+    <mmonitRegisterCredentials>MARKCREDENTIAL</mmonitRegisterCredentials>
     <custom>$6$MARKCRYPT</custom>
     <blob>{long_token}</blob>
     <descr>first line of a note

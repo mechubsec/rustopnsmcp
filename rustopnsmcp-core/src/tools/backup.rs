@@ -401,6 +401,8 @@ fn text_is_harmless(text: &str) -> bool {
     let mut current = text.to_owned();
     for _ in 0..4 {
         let secret_shaped = current.contains(['<', '>'])
+            // A URL with userinfo, whose password may be short.
+            || (current.contains("://") && current.contains('@'))
             || looks_like_secret_value(&current)
             || looks_like_embedded_blob(&current)
             || current

@@ -168,11 +168,9 @@ pub const ACTIVITY: &str = "/api/diagnostics/activity/get_activity";
 /// CARP and VIP status: `rows` plus a `carp` object.
 pub const VIP_STATUS: &str = "/api/diagnostics/interface/get_vip_status";
 
-/// The newest `limit` firewall log entries, newest first, as a bare array.
-#[must_use]
-pub fn firewall_log(limit: u32) -> String {
-    format!("/api/diagnostics/firewall/log?limit={limit}")
-}
+/// Firewall log, newest entry first. The device returns 1000 entries when no
+/// `limit` is sent, and the shared HTTP client sends no query strings.
+pub const FIREWALL_LOG: &str = "/api/diagnostics/firewall/log";
 
 /// IPsec phase 1 sessions, paginated search.
 pub const IPSEC_PHASE1_SEARCH: &str = "/api/ipsec/sessions/search_phase1";

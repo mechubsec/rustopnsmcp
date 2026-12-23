@@ -12,8 +12,8 @@ use crate::tools::read::{
 use mecmcp_redact::projection::FieldAllowlist;
 use serde_json::{Value, json};
 
-/// The firewall log keeps at most this many newest entries reachable.
-const MAX_LOG_ROWS: u32 = 5_000;
+/// Entries the device returns for one firewall log read.
+const MAX_LOG_ROWS: u32 = 1_000;
 
 /// Process fields returned by `get_opnsense_activity`.
 const PROCESS_FIELDS: FieldAllowlist = FieldAllowlist::new(&[
@@ -69,12 +69,12 @@ pub async fn pf_statistics(client: &OpnsenseClient) -> Result<Value, OpnsenseErr
 
 /// `list_opnsense_firewall_log`: the newest log entries first, paged by slicing.
 ///
-/// The device only takes a `limit`, so `offset + limit` entries are fetched
-/// and the first `offset` are skipped. `total` is null.
+/// Each call reads the device's newest 1000 entries and slices them, so
+/// `total` is null.
 ///
 /// # Errors
 /// [`OpnsenseError::Config`] for any `search_phrase`, a bad page request, or
-/// `offset + limit` over 5000; [`OpnsenseError::Malformed`] if the answer is
+/// `offset + limit` over 1000; [`OpnsenseError::Malformed`] if the answer is
 /// not an array of objects.
 pub async fn list_firewall_log(
     client: &OpnsenseClient,
@@ -88,7 +88,7 @@ pub async fn list_firewall_log(
             "offset + limit must be at most {MAX_LOG_ROWS}, got {end}"
         )));
     }
-    let Value::Array(entries) = client.get(&endpoints::firewall_log(end)).await? else {
+    let Value::Array(entries) = client.get(endpoints::FIREWALL_LOG).await? else {
         return Err(malformed("firewall log response is not an array"));
     };
     let mut rows = Vec::new();
@@ -111,7 +111,7 @@ pub async fn list_firewall_log(
 /// `[idle{idle: cpu0}]` are kept whole; arguments may hold credentials.
 fn executable_only(command: &str) -> &str {
     let command = command.trim();
-    if command.starts_with('[') {
+    if command.starts_with('[') && command.ends_with(']') {
         return command;
     }
     command.split_whitespace().next().unwrap_or_default()
