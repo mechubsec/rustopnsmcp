@@ -95,6 +95,11 @@ pub(crate) fn resolve_window(
     Ok(Some(mins))
 }
 
+/// Whether `record` still has an open confirm window.
+pub(crate) fn has_confirm_window(record: &ChangeSetRecord) -> bool {
+    Window::of(record).is_some()
+}
+
 /// An open window, as kept in the record's `task_id` (compact JSON).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -248,10 +253,11 @@ impl OpnsenseServer {
                     )
                 }
                 Err(failure) => format!(
-                    "the confirm window could not be recorded ({recording}) and the revert failed \
-                 ({failure}); change set {} stays applying. Check the device, then settle it \
-                 with `state resolve`",
-                    claimed.id
+                    "the confirm window could not be recorded ({recording}) and the revert failed; \
+                 change set {} stays applying. Check the device, then settle it with `state \
+                 resolve`. {}",
+                    claimed.id,
+                    super::audit::untrusted(&failure, "apply_opnsense_change_set.failure")
                 ),
             },
         )
@@ -336,19 +342,15 @@ impl OpnsenseServer {
         reverted: &mut BTreeSet<usize>,
     ) -> Result<(), String> {
         reverted.extend(window.reverted.iter().copied());
-        let started = Window {
-            reverting: true,
-            ..window.clone()
+        // Best effort: after the deadline nothing can confirm the change, and a
+        // full disk must not stop the revert. A cancel recorded it already.
+        let started = match self.record_reverting(&mut record, &window).await {
+            Ok(started) => started,
+            Err(_) => Window {
+                reverting: true,
+                ..window.clone()
+            },
         };
-        if !window.reverting {
-            record.task_id = Some(started.task_id());
-            // Best effort: a full disk must not stop the revert, and the
-            // failure kept for status also refuses a confirm.
-            let _ = self
-                .coordinator
-                .update_change_set_from(ChangeSetState::Applying, record.clone())
-                .await;
-        }
         let failure = match self.run_revert(&record, &window, reverted).await {
             Ok(()) => {
                 let mut settled = record.clone();
@@ -396,6 +398,29 @@ impl OpnsenseServer {
                 .await;
         }
         Err(failure)
+    }
+
+    /// Record that a revert has started, which refuses any later confirm.
+    async fn record_reverting(
+        &self,
+        record: &mut ChangeSetRecord,
+        window: &Window,
+    ) -> Result<Window, String> {
+        let started = Window {
+            reverting: true,
+            ..window.clone()
+        };
+        if window.reverting {
+            return Ok(started);
+        }
+        let mut marked = record.clone();
+        marked.task_id = Some(started.task_id());
+        self.coordinator
+            .update_change_set_from(ChangeSetState::Applying, marked.clone())
+            .await
+            .map_err(|error| format!("{}: {}", error.field(), error.message()))?;
+        *record = marked;
+        Ok(started)
     }
 
     fn set_revert_failure(&self, change_set_id: &str, failure: Option<String>) {
@@ -454,7 +479,22 @@ impl OpnsenseServer {
         let Some(window) = Window::of(&record) else {
             return true;
         };
-        self.revert_locked(record, window, reverted).await.is_ok()
+        let mut audit = super::audit::open_window_revert(change_set_id, device, &record.owner);
+        match self.revert_locked(record, window, reverted).await {
+            Ok(()) => {
+                audit.succeed();
+                tracing::warn!(
+                    %change_set_id,
+                    %device,
+                    "the confirm window lapsed; the change was reverted"
+                );
+                true
+            }
+            Err(_) => {
+                audit.fail_kind("revert_failed", "the revert did not complete");
+                false
+            }
+        }
     }
 
     /// Confirm an open window: keep the change.
@@ -528,7 +568,7 @@ impl OpnsenseServer {
     ) -> Option<Result<serde_json::Value, String>> {
         self.client_for(device).ok()?;
         let guard = self.device_guard(device).await.ok()?;
-        let record = self
+        let mut record = self
             .coordinator
             .change_set(change_set_id, device)
             .await
@@ -538,6 +578,14 @@ impl OpnsenseServer {
             return Some(Err(
                 "cancel refused: only the change set's owner or approver may cancel".to_owned(),
             ));
+        }
+        // A half-done cancel that is not on record could be confirmed after a
+        // restart, so nothing is written before this succeeds.
+        if let Err(failure) = self.record_reverting(&mut record, &window).await {
+            return Some(Err(format!(
+                "cancel refused: it could not be recorded ({failure}); nothing was reverted, and \
+                 the window still reverts the change at its deadline"
+            )));
         }
         let mut reverted = BTreeSet::new();
         let result = self.revert_locked(record, window, &mut reverted).await;
@@ -556,9 +604,10 @@ impl OpnsenseServer {
                     reverted,
                 );
                 Err(format!(
-                    "the revert did not complete ({failure}); the server retries every {} s, \
-                     and the change can no longer be confirmed",
-                    self.options.confirm.retry.as_secs()
+                    "the revert did not complete; the server retries every {} s, and the change \
+                     can no longer be confirmed. {}",
+                    self.options.confirm.retry.as_secs(),
+                    super::audit::untrusted(&failure, "cancel_opnsense_change_set.failure")
                 ))
             }
         })

@@ -10447,6 +10447,13 @@ as `[]` was written back as a list, which the device answers with HTTP 500 (this
 also broke update rollbacks); and the `audit` stamp made a complete rollback
 read as a changed configuration.
 
+**Security review:** no critical, high or open medium finding. One medium
+finding is accepted and documented in `docs/OPERATIONS.md`: a window's revert
+restores the whole object, so an edit someone else made to that rule in the
+meantime is lost. Skipping such a rule could leave a lockout in place. The low
+findings (audit of the automatic revert, untrusted tags, a dropped window in
+`state resolve`, a cancel that cannot be recorded) are fixed.
+
 Not shown live: a filter change that cuts this server off from the device, a
 write to a CARP virtual IP (refused before any write), and a revert that fails
 and is retried. Those rest on the mock tests.

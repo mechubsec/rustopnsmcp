@@ -102,6 +102,16 @@ another way in (console or web UI) for changes that could do this.
 
 A restart resumes an open window, or reverts at once if its deadline has passed.
 
+**A revert restores the whole object as it was before the change.** An edit that
+someone else makes to the same rule while the window is open is lost with it,
+and a rule the change set created is deleted even if it was edited since. Do not
+edit those rules until the window is settled.
+
+Whoever applies the change chooses the window, `0` included, and the approver
+does not see that choice. Its owner may also confirm it. The window guards
+against a mistake, not against the caller. Each automatic revert is audited as
+`confirm_window_revert` with the change set and its owner.
+
 ## An apply interrupted by a restart
 
 At startup, a change set left `applying` without a window is recorded as

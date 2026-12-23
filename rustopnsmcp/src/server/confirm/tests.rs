@@ -773,7 +773,7 @@ async fn a_failing_revert_is_retried_and_shown_by_status_and_never_settled_early
     assert!(
         failing["revert_error"]
             .as_str()
-            .is_some_and(|error| !error.is_empty())
+            .is_some_and(|error| error.starts_with("<untrusted-device-content"))
     );
     // Retried: more than one attempt reached the device.
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -1218,4 +1218,62 @@ async fn a_rule_the_change_set_edited_is_not_taken_for_the_deleted_one() {
     let mut descriptions = rig.device.descriptions();
     descriptions.sort();
     assert_eq!(descriptions, ["original", "other"]);
+}
+
+/// A cancel that failed halfway and is not on record could be confirmed after
+/// a restart, so it must not start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_that_cannot_be_recorded_reverts_nothing() {
+    let (rig, uuid) = rig_with_one_rule().await;
+    let planned = rig.plan(vec![rename(&uuid, "changed")]).await;
+    rig.apply(&planned, Some(5)).await;
+    let set_mode = |mode| {
+        std::fs::set_permissions(rig.dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set_mode(0o500);
+    let (is_error, _, text) = rig
+        .call(
+            "cancel_opnsense_change_set",
+            json!({"device": DEVICE, "change_set_id": planned.id}),
+        )
+        .await;
+    set_mode(0o700);
+    assert!(is_error && text.contains("nothing was reverted"), "{text}");
+    assert_eq!(rig.device.description_of(&uuid).as_deref(), Some("changed"));
+
+    // The window itself is untouched and still does its job.
+    rig.wait_for_state(&planned.id, ChangeSetState::Failed)
+        .await;
+    assert_eq!(
+        rig.device.description_of(&uuid).as_deref(),
+        Some("original")
+    );
+}
+
+/// The automatic revert writes to the firewall with no call behind it, so it
+/// needs an audit record of its own.
+#[test]
+fn an_automatic_revert_is_audited_with_the_change_set_and_its_owner() {
+    let mut change_set_id = String::new();
+    let records = mecmcp_audit::testutil::run_with_capture(|| {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (rig, uuid) = rig_with_one_rule().await;
+                let planned = rig.plan(vec![rename(&uuid, "changed")]).await;
+                rig.apply(&planned, Some(1)).await;
+                rig.wait_for_state(&planned.id, ChangeSetState::Failed)
+                    .await;
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                change_set_id = planned.id;
+            });
+    });
+    let record = records
+        .lines()
+        .find(|line| line.contains("confirm_window_revert"))
+        .expect("an audit record");
+    assert!(record.contains(&change_set_id), "{record}");
+    assert!(record.contains("change_set_owner"), "{record}");
 }

@@ -6,6 +6,7 @@ mod lifecycle;
 mod respond;
 
 pub use confirm::ConfirmOptions;
+pub(crate) use confirm::has_confirm_window;
 
 use mecmcp_auth::NoGrant;
 use mecmcp_changeset::{
@@ -1690,7 +1691,7 @@ impl OpnsenseServer {
             "approval_waiver": outcome.approval_waiver,
             "expires_at_unix": outcome.expires_at_unix,
             "approved_digest": outcome.digest,
-            "preview": preview.artifact,
+            "preview": audit::untrusted(&preview.artifact, "approve_opnsense_change_set.preview"),
         });
         // `preview.artifact` was already redacted when `render_preview` built
         // it, but redacting again here is what keeps this call site correct
@@ -1928,10 +1929,14 @@ impl OpnsenseServer {
             "attempted_and_failed": outcome.attempted_and_failed.len(),
             "never_attempted": outcome.never_attempted.len(),
             "failure": outcome.failure.as_deref().map(|failure| {
-                Untrusted::new(failure).render_tagged("apply_opnsense_change_set.failure")
+                audit::untrusted(failure, "apply_opnsense_change_set.failure")
             }),
-            "rollback_failures": outcome.rollback_failures,
-            "verification_failure": outcome.verification_failure,
+            "rollback_failures": outcome.rollback_failures.iter().map(|failure| {
+                audit::untrusted(failure, "apply_opnsense_change_set.rollback_failures")
+            }).collect::<Vec<_>>(),
+            "verification_failure": outcome.verification_failure.as_deref().map(|failure| {
+                audit::untrusted(failure, "apply_opnsense_change_set.verification_failure")
+            }),
         });
         if succeeded && !outcome.created_uuids.is_empty() {
             let created: BTreeMap<_, _> = outcome.created_uuids.iter().collect();

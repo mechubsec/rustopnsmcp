@@ -79,6 +79,7 @@ pub async fn run(action: StateAction) -> Result<serde_json::Value, String> {
             record.state.as_str()
         ));
     }
+    let had_open_window = crate::server::has_confirm_window(&record);
     record.state = settled_state;
     record.task_id = None;
     let device = record.device.clone();
@@ -92,11 +93,18 @@ pub async fn run(action: StateAction) -> Result<serde_json::Value, String> {
                 error.message()
             )
         })?;
-    Ok(serde_json::json!({
+    let mut resolved = serde_json::json!({
         "change_set_id": operation_id,
         "device": device,
         "state": settled_state.as_str(),
-    }))
+    });
+    if had_open_window {
+        resolved["warning"] = "this change set had an open confirm window, and its automatic \
+                               revert is now dropped: the change stays on the device unless you \
+                               undo it there"
+            .into();
+    }
+    Ok(resolved)
 }
 
 #[cfg(test)]
@@ -336,5 +344,43 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(state_of(&path, &id).await, ChangeSetState::Failed);
+    }
+
+    /// Settling a change set that still has a window also drops its revert,
+    /// which the operator must hear about.
+    #[tokio::test]
+    async fn dropping_an_open_confirm_window_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = state_in(&dir);
+        let id = crashed_state(&path).await;
+        {
+            let coordinator = crate::changeset_state::build_coordinator(
+                Some(&path),
+                Duration::from_secs(3600),
+                true,
+            )
+            .unwrap();
+            let mut record = coordinator.change_set(&id, "fw-1").await.unwrap();
+            record.task_id =
+                Some(r#"{"confirm_deadline_unix":1800000000,"created":{}}"#.to_owned());
+            coordinator
+                .update_change_set_from(ChangeSetState::Applying, record)
+                .await
+                .unwrap();
+        }
+        let resolved = run(resolve(
+            &path,
+            &id,
+            StateDisposition::Discarded,
+            &format!("RESOLVED {id} AS DISCARDED"),
+        ))
+        .await
+        .unwrap();
+        assert!(
+            resolved["warning"]
+                .as_str()
+                .is_some_and(|warning| warning.contains("stays on the device")),
+            "{resolved}"
+        );
     }
 }

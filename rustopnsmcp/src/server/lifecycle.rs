@@ -244,7 +244,10 @@ pub(crate) fn status_view(
             let failure = failures.get(&record.id);
             object.insert("revert_failing".to_owned(), failure.is_some().into());
             if let Some(failure) = failure {
-                object.insert("revert_error".to_owned(), failure.as_str().into());
+                object.insert(
+                    "revert_error".to_owned(),
+                    super::audit::untrusted(failure, "confirm_window.revert_error").into(),
+                );
             }
         }
     }

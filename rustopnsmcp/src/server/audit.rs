@@ -59,10 +59,15 @@ pub(crate) fn device_hint(arguments: Option<&JsonObject>) -> Option<String> {
         .map(|value| bounded(value.to_owned()))
 }
 
-/// The call's `change_set_id` argument, when it carries a string one.
+/// The change set a call names, when it carries a string one. The confirm tool
+/// calls it `operation_id`.
 pub(crate) fn change_set_id_hint(arguments: Option<&JsonObject>) -> Option<String> {
     arguments
-        .and_then(|arguments| arguments.get("change_set_id"))
+        .and_then(|arguments| {
+            arguments
+                .get("change_set_id")
+                .or_else(|| arguments.get("operation_id"))
+        })
         .and_then(serde_json::Value::as_str)
         .map(|value| bounded(value.to_owned()))
 }
@@ -94,6 +99,20 @@ pub(crate) fn settle(audit: &mut AuditScope, result: &Result<CallToolResponse, r
         Ok(_) => audit.fail_kind("unexpected_response", "the tool did not complete"),
         Err(_) => audit.fail_kind("rejected", "the call was rejected before the tool ran"),
     }
+}
+
+/// Open the scope for a revert this server starts by itself when a confirm
+/// window lapses. No caller asked for it, so the owner of the change is named.
+pub(crate) fn open_window_revert(change_set_id: &str, device: &str, owner: &str) -> AuditScope {
+    let mut audit = AuditScope::stdio("confirm_window_revert", "write", vec![device.to_owned()]);
+    audit.meta("change_set_id", change_set_id.to_owned());
+    audit.meta("change_set_owner", owner.to_owned());
+    audit
+}
+
+/// Tag device-derived text in an error or a status field as untrusted.
+pub(crate) fn untrusted(text: &str, source: &str) -> String {
+    mecmcp_redact::Untrusted::new(text).render_tagged(source)
 }
 
 #[cfg(test)]
@@ -135,6 +154,11 @@ mod tests {
         assert_eq!(
             change_set_id_hint(with.as_object()),
             Some("cs-1".to_owned())
+        );
+        let confirm = serde_json::json!({ "operation_id": "cs-2" });
+        assert_eq!(
+            change_set_id_hint(confirm.as_object()),
+            Some("cs-2".to_owned())
         );
         assert_eq!(change_set_id_hint(without.as_object()), None);
         assert_eq!(change_set_id_hint(None), None);
