@@ -21,6 +21,16 @@ has been released yet, so everything is under Unreleased.
 
 ### Added
 
+- Change sets for port forwards, outbound, 1:1 and NPTv6 NAT, static routes,
+  VLANs, virtual IPs (not CARP) and Dnsmasq hosts. The fingerprint covers every
+  kind. Fingerprints and plans from an earlier build must be taken again.
+- A write policy in `devices.json`. **A device without one refuses every change
+  set**; see Write policy in `docs/OPERATIONS.md`.
+- A confirm window for filter-rule applies (`confirm_timeout_mins`,
+  `--commit-confirm-default-mins`), enforced by this server and kept across a
+  restart; startup recovery of interrupted applies; `state resolve`.
+- A create whose label already exists is refused, because rolling back a create
+  with a lost answer could have deleted the older object.
 - Nineteen read tools: pf states and counters, ARP and NDP, the firewall log,
   process activity, CARP status, a VPN report (IPsec, OpenVPN, WireGuard), DHCPv6
   leases, Unbound overrides and statistics, config.xml backups with a redacted body

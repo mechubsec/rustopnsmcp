@@ -107,10 +107,16 @@ impl DeviceState {
                     json!({"rows": rows, "rowCount": count, "total": count, "current": 1}),
                 )
             }
-            "/api/firewall/alias/search_item" => (
-                200,
-                json!({"rows": [], "rowCount": 0, "total": 0, "current": 1}),
-            ),
+            // Every other governed collection is empty.
+            _ if ResourceKind::ALL
+                .iter()
+                .any(|kind| kind.spec().search == path) =>
+            {
+                (
+                    200,
+                    json!({"rows": [], "rowCount": 0, "total": 0, "current": 1}),
+                )
+            }
             "/api/firewall/filter/addRule" => {
                 let uuid = self.add_rule(body["rule"].clone());
                 (200, json!({"result": "saved", "uuid": uuid}))
@@ -274,7 +280,8 @@ impl Rig {
         let registry_file = dir.path().join("devices.json");
         write_private(
             &registry_file,
-            &json!({ "version": 1, "devices": { DEVICE: {
+            &json!({ "version": 1, "policy": { "allow": ["create", "update", "delete"] },
+                "devices": { DEVICE: {
                 "endpoint": format!("https://localhost:{port}"),
                 "api_key_file": key, "api_secret_file": secret, "ca_pem_path": ca } } })
             .to_string(),
@@ -1056,4 +1063,68 @@ fn a_create_without_a_known_uuid_cannot_be_reverted() {
         &mutations,
         &HashMap::from([(0, "u".to_owned())])
     ));
+}
+
+/// The policy is checked at creation, before the device is contacted, and
+/// again at apply, so tightening it stops a plan that is already approved.
+#[tokio::test]
+async fn the_write_policy_is_enforced_at_creation_and_again_at_apply() {
+    let rig = Rig::new(true).await;
+    let existing = rig.device.add_rule(rule("before"));
+    let fingerprint = config_fingerprint(&rig.server.client_for(DEVICE).unwrap())
+        .await
+        .unwrap();
+    let create = |actions: Value| json!({"device": DEVICE, "expected_fingerprint": fingerprint, "actions": actions});
+    let update = json!([{"operation": "update", "resource": "rule", "uuid": existing,
+        "body": {"description": "after"}}]);
+    let (failed, plan, text) = rig
+        .call("create_opnsense_change_set", create(update.clone()))
+        .await;
+    assert!(!failed, "{text}");
+
+    let inventory = std::fs::read_to_string(&rig.registry_file).unwrap();
+    write_private(
+        &rig.registry_file,
+        &inventory.replace(r#"["create","update","delete"]"#, r#"["create rule"]"#),
+    );
+    let (failed, _, text) = rig.call("reload_devices", json!({})).await;
+    assert!(!failed, "{text}");
+    rig.device.seen.lock().unwrap().clear();
+
+    let (failed, _, text) = rig.call("create_opnsense_change_set", create(update)).await;
+    assert!(failed && text.contains("update rule"), "{text}");
+    let (failed, _, text) = rig
+        .call(
+            "apply_opnsense_change_set",
+            json!({"device": DEVICE, "change_set_id": plan["change_set_id"],
+                "expected_digest": plan["plan_digest"], "expected_fingerprint": fingerprint}),
+        )
+        .await;
+    assert!(failed && text.contains("update rule"), "{text}");
+    assert!(
+        rig.device.seen.lock().unwrap().is_empty(),
+        "refused before the device is contacted"
+    );
+    assert_eq!(
+        rig.device.description_of(&existing).as_deref(),
+        Some("before")
+    );
+}
+
+/// A create whose label is taken is refused by the create handler itself.
+#[tokio::test]
+async fn the_create_handler_runs_the_plan_checks() {
+    let rig = Rig::new(true).await;
+    rig.device.add_rule(rule("taken"));
+    let fingerprint = config_fingerprint(&rig.server.client_for(DEVICE).unwrap())
+        .await
+        .unwrap();
+    let (failed, _, text) = rig
+        .call(
+            "create_opnsense_change_set",
+            json!({"device": DEVICE, "expected_fingerprint": fingerprint, "actions": [
+                {"operation": "create", "resource": "rule", "body": rule("taken")}]}),
+        )
+        .await;
+    assert!(failed && text.contains("already exists"), "{text}");
 }

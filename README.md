@@ -32,8 +32,8 @@ workflows.
 **Verified against OPNsense 26.7.5 (opnsense-lab):** reads, the configuration
 fingerprint, alias and filter-rule change sets, and a forced partial apply.
 
-v1.0 will cover OPNsense reads, governed alias and filter-rule writes through
-mecmcp change sets (plan, digest, approval, apply with a drift check), scoped
+v1.0 will cover OPNsense reads and governed writes (aliases, filter rules, NAT,
+static routes, VLANs, virtual IPs, Dnsmasq hosts) through mecmcp change sets (plan, digest, approval, apply with a drift check), scoped
 tokens and audit, all over the OPNsense REST API with an API key and secret
 from the environment or an owner-only file; TLS is always verified.
 
@@ -41,7 +41,11 @@ Limits, stated plainly:
 
 - Writes persist to `config.xml` immediately and take effect on `apply`; a
   partial apply is a reachable, reported outcome.
-- `confirm_timeout_mins` is refused until filter-rule commit-confirm lands.
+- Applying filter rules opens a confirm window that this server enforces, not the
+  firewall (OPNsense 26.7 removed savepoints). A rule that cuts the server off
+  also blocks the revert until it can reach the firewall again.
+- Virtual IPs in CARP mode cannot be changed, and outbound NAT only in hybrid or
+  manual mode.
 - Automatic and legacy filter rules can be listed but not changed.
 - Not yet released.
 

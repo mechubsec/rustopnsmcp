@@ -22,24 +22,6 @@ It does not reload command-line flags, TLS certificate and key
 (`--tls-cert`, `--tls-key`), the HMAC key, or the unit. Those need
 `systemctl restart rustopnsmcp`.
 
-### Write policy
-
-Change sets are refused unless `devices.json` allows them. A top-level
-`policy` applies to every device; a device's own `policy` adds to it:
-
-```json
-{"version": 1, "policy": {"allow": ["create rule", "update"]}, "devices": {}}
-```
-
-Each entry is a whole-token prefix over `<operation> <kind>`: the operation is
-`create`, `update` or `delete`, and the kind (`alias`, `rule`, and so on) is
-optional, so `update` allows updating every kind. A device with no policy
-anywhere refuses every change-set creation and apply; reads are unaffected. A
-malformed entry (a glob character, an unknown word, more than two words) or an
-unknown key inside `policy` refuses the load, and a reload then keeps the
-previous inventory. `add_device` never writes a policy and leaves existing ones
-as they are.
-
 A reload is not all-or-nothing. If `devices.json` fails to parse or its schema
 check fails, the previous inventory is kept and the client rebuild is skipped.
 But if it parses and a client cannot then be built, the new inventory is already
@@ -84,6 +66,62 @@ A good reload prints `device inventory reloaded`, `HTTP clients rebuilt from
 reloaded inventory` and `token store reloaded` (and `audit file reopened` if an
 audit file is configured) and none of the four failure lines above. The unit
 defines no `ExecReload`, so `systemctl reload` does not work; use the signal.
+
+## Write policy
+
+Change sets are refused unless `devices.json` allows them. A top-level
+`policy` applies to every device; a device's own `policy` adds to it:
+
+```json
+{"version": 1, "policy": {"allow": ["create rule", "update"]}, "devices": {}}
+```
+
+Each entry is a whole-token prefix over `<operation> <kind>`: the operation is
+`create`, `update` or `delete`, and the kind (`alias`, `rule`, and so on) is
+optional, so `update` allows updating every kind. A device with no policy
+anywhere refuses every change-set creation and apply; reads are unaffected. A
+malformed entry (a glob character, an unknown word, more than two words) or an
+unknown key inside `policy` refuses the load, and a reload then keeps the
+previous inventory. `add_device` never writes a policy and leaves existing ones
+as they are.
+
+## Confirm window for filter rules
+
+Applying a filter-rule change set opens a confirm window: the change is live,
+and this server reverts it unless `confirm_opnsense_change_set` is called before
+the deadline. `confirm_timeout_mins` sets the window (1 to 1440), `0` turns it
+off for that apply, and leaving it out uses `--commit-confirm-default-mins`
+(10). The window needs `--state-file`. While one is open, every other apply on
+that device is refused.
+
+**The firewall does not do the revert; this server does.** OPNsense 26.7 has no
+savepoint endpoints. A rule that cuts this server off from the firewall also
+blocks the revert. The server then retries every 30 seconds, and
+`get_opnsense_change_set_status` shows `revert_failing` and the error. Keep
+another way in (console or web UI) for changes that could do this.
+
+A restart resumes an open window, or reverts at once if its deadline has passed.
+
+## An apply interrupted by a restart
+
+At startup, a change set left `applying` without a window is recorded as
+`failed` only when it creates nothing and every object it touches still matches
+the plan's starting point. Otherwise it stays `applying`, blocks further
+applies on that device, and the log names it. Check the firewall, stop the
+service, then record what you found:
+
+```sh
+systemctl stop rustopnsmcp
+sudo -u rustopnsmcp rustopnsmcp state resolve \
+  --state-file /var/lib/rustopnsmcp/changeset-state.json \
+  --operation-id CHANGE_SET_ID --disposition discarded \
+  --confirmation 'RESOLVED CHANGE_SET_ID AS DISCARDED'
+systemctl start rustopnsmcp
+```
+
+Use `committed` and `AS COMMITTED` when the change did land. Add
+`--approval-digest-key-file` if the service uses it. The command changes only
+the state file, never the firewall.
 
 ## `add_device` and `--inventory-readonly`
 

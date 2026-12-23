@@ -113,9 +113,9 @@ pub struct ApplyChangeSetArgs {
     /// The configuration fingerprint the plan was built against. Required;
     /// apply re-reads the live one and refuses on any difference.
     pub expected_fingerprint: String,
-    /// Commit-confirmed window, in minutes. Refused for every resource kind
-    /// in this build: OPNsense offers commit-confirmed only for filter
-    /// rules, through savepoints this build does not use yet.
+    /// Confirm window for a filter-rule change set, in minutes: 1 to 1440, or
+    /// 0 for none. Omitted means the server default. Refused for every other
+    /// resource kind.
     #[serde(default)]
     pub confirm_timeout_mins: Option<u32>,
 }

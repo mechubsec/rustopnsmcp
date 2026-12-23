@@ -29,10 +29,10 @@ use rmcp::{
 };
 use rustopnsmcp_core::{
     changeset::{
-        OpnsenseTransaction, Outcome, Preimage, StagedMutation, State, actions_for,
+        OpnsenseTransaction, Outcome, Preimage, ResourceKind, StagedMutation, State, actions_for,
         apply_sequentially, canonicalize_mutations, check_single_resource_kind,
         check_writable_fields, config_fingerprint, diff_against_preimage, mutations_of,
-        preimage_of, validate_locally,
+        preimage_of, prepare_plan,
     },
     client::OpnsenseClient,
     error::OpnsenseError,
@@ -1378,8 +1378,9 @@ impl OpnsenseServer {
 
     #[tool(
         name = "get_opnsense_config_fingerprint",
-        description = "Fingerprint of the governed OPNsense configuration (every firewall \
-                       alias and filter rule), as sha256:<hex>, for use by the change-set \
+        description = "Fingerprint of the governed OPNsense configuration (every alias, \
+                       filter rule, NAT rule, static route, VLAN, virtual IP and Dnsmasq \
+                       host), as sha256:<hex>, for use by the change-set \
                        tools to detect a configuration change since this fingerprint was \
                        taken. OPNsense has no candidate configuration: this fingerprints the \
                        running one. \
@@ -1403,7 +1404,7 @@ impl OpnsenseServer {
                 Ok::<_, OpnsenseError>(serde_json::json!({
                     "device": args.device,
                     "fingerprint": fingerprint,
-                    "covers": ["firewall_aliases", "firewall_filter_rules"],
+                    "covers": ResourceKind::ALL.map(|kind| kind.spec().collection),
                 }))
             },
         )
@@ -1412,8 +1413,13 @@ impl OpnsenseServer {
 
     #[tool(
         name = "create_opnsense_change_set",
-        description = "Plans a change set of firewall alias or filter rule creates, updates \
-                       or deletes in one call; all actions must target one resource kind. \
+        description = "Plans a change set of creates, updates or deletes in one call; all \
+                       actions must target one resource kind: alias, rule (firewall filter), \
+                       port_forward, outbound_nat, one_to_one_nat, npt, route, vlan, vip \
+                       (never CARP) or dhcp_host (Dnsmasq). Refused unless the device's \
+                       write policy in devices.json allows every action. An update of any \
+                       kind but alias and rule is completed with the resource's current \
+                       fields, and a create whose label already exists is refused. \
                        expected_fingerprint must come from get_opnsense_config_fingerprint; \
                        the plan is refused if the configuration changed since. Nothing is \
                        written to the device: OPNsense has no candidate configuration, so \
@@ -1466,6 +1472,9 @@ impl OpnsenseServer {
         if let Err(error) = check_writable_fields(&mutations, &self.options.feed_origins) {
             return tool_error(format!("change set refused: {error}"));
         }
+        if let Err(error) = self.registry.check_writes(&args.device, &mutations) {
+            return tool_error(format!("change set refused: {error}"));
+        }
         if let Err(refusal) =
             lifecycle::ensure_no_pending(&self.coordinator, &owner, &args.device).await
         {
@@ -1480,13 +1489,13 @@ impl OpnsenseServer {
             return tool_error(refusal);
         }
 
-        let preimage = match Preimage::capture(&client, &mutations).await {
-            Ok(preimage) => preimage,
+        let (mutations, preimage) = match prepare_plan(&client, mutations).await {
+            Ok(plan) => plan,
+            Err(OpnsenseError::WriteRefused(reason)) => {
+                return tool_error(format!("change set refused: {reason}"));
+            }
             Err(error) => return respond::respond_device("create_opnsense_change_set", Err(error)),
         };
-        if let Err(error) = validate_locally(&preimage, &mutations) {
-            return tool_error(format!("change set refused: {error}"));
-        }
 
         let record = match self.plan_record(&owner, &args.device, &live, &mutations, &preimage) {
             Ok(record) => record,
@@ -1662,6 +1671,12 @@ impl OpnsenseServer {
             Ok(record) => record,
             Err(result) => return *result,
         };
+        // Again at apply: the policy may have been tightened since the plan.
+        let policy_check = mutations_of(&record.actions)
+            .and_then(|mutations| self.registry.check_writes(&args.device, &mutations));
+        if let Err(error) = policy_check {
+            return tool_error(format!("apply refused: {error}"));
+        }
         let window_mins = match lifecycle::pre_apply_gate(
             &record,
             &args.expected_digest,

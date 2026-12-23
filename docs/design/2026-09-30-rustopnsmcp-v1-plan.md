@@ -10393,13 +10393,13 @@ Install os-frr on opnsense-lab, extend `scripts/live/calls/reads.json`, run ever
 **Gate (spec §4):** each write is applied, verified and rolled back live. The auto-revert is proven by letting a confirm window lapse.
 
 - [x] P5.1 Write the detailed plan for this phase (writing-plans format) against the code as it stands after the previous gate, append it to this file, and get the reviewer's approval.
-- [ ] P5.2 NAT change sets: port-forward (destination NAT; confirm the 26.7 controller live), outbound, 1:1 and NPT. For each: a `ResourceKind` variant, writable fields, pre-image, rollback, commit verb and fingerprint coverage.
-- [ ] P5.3 Static-route change sets.
-- [ ] P5.4 VLAN and VIP change sets.
-- [ ] P5.5 DHCP static-mapping change sets for the backend P4 detected.
-- [ ] P5.6 Filter-rule commit-confirmed through `/api/firewall/filter/savepoint`, `/api/firewall/filter/apply/{rev}`, `/api/firewall/filter/cancelRollback/{rev}` and `/api/firewall/filter/revert/{rev}`. `confirm_timeout_mins` is accepted for the `rule` kind only (it stays refused for every other kind); `--commit-confirm-default-mins` is honoured (delete `refuse_unwired_flags`' check); `confirm_opnsense_change_set` performs `cancelRollback`; `cancel` performs `revert`. Invert `confirm_timeout_mins_is_refused_for_rules_until_savepoints_land`. The P5 plan must first establish live whether OPNsense's savepoint revert timer is fixed on the device, and if so how the server-side window is enforced.
-- [ ] P5.7 The mecmcp-policy block in devices.json (spec §3.2, as rustpanosmcp does): `DeviceRegistry` moves from `FileInventory<Device, ()>` to a policy type, and the policy gates change-set creation.
-- [ ] P5.8 Startup reconciliation of interrupted or partial applies (spec §3.3): change sets left `Applying` are reconciled against the device's pre-image at start. Add the `state resolve` subcommand (spec §3.2), and delete the `subcommand|only-junos|state|P5` allowlist entry.
+- [x] P5.2 NAT change sets: port-forward (destination NAT; confirm the 26.7 controller live), outbound, 1:1 and NPT. For each: a `ResourceKind` variant, writable fields, pre-image, rollback, commit verb and fingerprint coverage.
+- [x] P5.3 Static-route change sets.
+- [x] P5.4 VLAN and VIP change sets.
+- [x] P5.5 DHCP static-mapping change sets for the backend P4 detected.
+- [x] P5.6 Filter-rule commit-confirmed through `/api/firewall/filter/savepoint`, `/api/firewall/filter/apply/{rev}`, `/api/firewall/filter/cancelRollback/{rev}` and `/api/firewall/filter/revert/{rev}`. `confirm_timeout_mins` is accepted for the `rule` kind only (it stays refused for every other kind); `--commit-confirm-default-mins` is honoured (delete `refuse_unwired_flags`' check); `confirm_opnsense_change_set` performs `cancelRollback`; `cancel` performs `revert`. Invert `confirm_timeout_mins_is_refused_for_rules_until_savepoints_land`. The P5 plan must first establish live whether OPNsense's savepoint revert timer is fixed on the device, and if so how the server-side window is enforced.
+- [x] P5.7 The mecmcp-policy block in devices.json (spec §3.2, as rustpanosmcp does): `DeviceRegistry` moves from `FileInventory<Device, ()>` to a policy type, and the policy gates change-set creation.
+- [x] P5.8 Startup reconciliation of interrupted or partial applies (spec §3.3): change sets left `Applying` are reconciled against the device's pre-image at start. Add the `state resolve` subcommand (spec §3.2), and delete the `subcommand|only-junos|state|P5` allowlist entry.
 - [ ] P5.9 Gate evidence: each write applied, verified and rolled back on opnsense-lab; a filter change applied with a short window that is left to lapse, with the auto-revert observed; the security reviewer's sign-off.
 
 ### P5 — Detailed plan
@@ -10423,10 +10423,10 @@ Install os-frr on opnsense-lab, extend `scripts/live/calls/reads.json`, run ever
 
 **Tasks**
 
-- [ ] **P5-A Kinds** (`changeset/*`, `client.rs`, `endpoints.rs`, `tools/changeset.rs`): D1 to D5. Tests per kind: create, update and delete against the mock device with the exact path and envelope; rollback of each; unknown field refused; fingerprint changes when any one collection changes. Tests for D3 (unsent fields arrive unchanged), D4 (a password never appears in the pre-image or preview) and D5 (duplicate label refused; a timed-out unlabelled create is reported unknown).
-- [ ] **P5-B Confirm window and recovery** (`server/`, `startup.rs`, `cli.rs`, `main.rs`, `state_cmd.rs`): D6 to D9. Tests: lapse reverts and records `failed`; confirm keeps; cancel reverts; confirm after lapse refused; restart before and after the deadline; revert failure retried and visible in status; a second apply refused while a window is open; `state resolve` refuses a wrong confirmation, a settled record and a running server.
-- [ ] **P5-C Policy** (`inventory.rs`, `policy.rs`): D10. Tests: absent policy refuses, prefix allows, other operation refused, malformed entry refuses the load.
-- [ ] **P5-D Wiring and docs:** tool descriptions, README, OPERATIONS.md, CHANGELOG, `packaging/examples/devices.example.json`, allowlist entry `subcommand|only-junos|state|P5` removed, `parity-check --phase P5`.
+- [x] **P5-A Kinds** (`changeset/*`, `client.rs`, `endpoints.rs`, `tools/changeset.rs`): D1 to D5. Tests per kind: create, update and delete against the mock device with the exact path and envelope; rollback of each; unknown field refused; fingerprint changes when any one collection changes. Tests for D3 (unsent fields arrive unchanged), D4 (a password never appears in the pre-image or preview) and D5 (duplicate label refused; a timed-out unlabelled create is reported unknown).
+- [x] **P5-B Confirm window and recovery** (`server/`, `startup.rs`, `cli.rs`, `main.rs`, `state_cmd.rs`): D6 to D9. Tests: lapse reverts and records `failed`; confirm keeps; cancel reverts; confirm after lapse refused; restart before and after the deadline; revert failure retried and visible in status; a second apply refused while a window is open; `state resolve` refuses a wrong confirmation, a settled record and a running server.
+- [x] **P5-C Policy** (`inventory.rs`, `policy.rs`): D10. Tests: absent policy refuses, prefix allows, other operation refused, malformed entry refuses the load.
+- [x] **P5-D Wiring and docs:** tool descriptions, README, OPERATIONS.md, CHANGELOG, `packaging/examples/devices.example.json`, allowlist entry `subcommand|only-junos|state|P5` removed, `parity-check --phase P5`.
 - [ ] **P5-E Live gate** on opnsense-lab: each kind created, updated, deleted and rolled back, with the fingerprint equal to the baseline afterwards; one filter change left to lapse, with the revert observed on the device. NAT, route, VLAN and VIP probes use documentation addresses and disabled or unassigned objects, so the management path is not touched.
 
 ## P6 — Direct-commit operations
