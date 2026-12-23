@@ -10,6 +10,7 @@ pub mod diagnostics;
 pub mod feed;
 pub mod fleet;
 pub mod identity;
+pub mod ids;
 pub mod read;
 pub mod services;
 pub mod vpn;
