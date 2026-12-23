@@ -15,7 +15,7 @@ use serde_json::Value;
 /// [`canonicalize_mutations`] and [`super::check_writable_fields`]. This
 /// then, in order:
 ///
-/// 1. refuses outbound NAT changes unless the device lists manual rules, then
+/// 1. refuses two actions on one resource and outbound NAT changes unless the device lists manual rules, then
 ///    captures the pre-image of every updated and deleted resource;
 /// 2. completes each update of a kind other than alias and rule with the
 ///    resource's current fields, because those controllers read fields the
@@ -39,6 +39,7 @@ pub async fn prepare_plan(
     client: &OpnsenseClient,
     mut mutations: Vec<StagedMutation>,
 ) -> Result<(Vec<StagedMutation>, Preimage), OpnsenseError> {
+    refuse_repeated_targets(&mutations)?;
     refuse_hidden_outbound_nat(client, &mutations).await?;
     let preimage = Preimage::capture(client, &mutations).await?;
     complete_updates(&preimage, &mut mutations);
@@ -47,6 +48,23 @@ pub async fn prepare_plan(
     canonicalize_mutations(&mut mutations);
     validate_locally(&preimage, &mutations)?;
     Ok((mutations, preimage))
+}
+
+/// Refuse two actions on one resource: each is planned from the same
+/// pre-image, so the second would undo the first.
+fn refuse_repeated_targets(mutations: &[StagedMutation]) -> Result<(), OpnsenseError> {
+    let mut targets = std::collections::BTreeSet::new();
+    for mutation in mutations {
+        let Some(uuid) = mutation.resource_uuid() else {
+            continue;
+        };
+        if !targets.insert(uuid.to_ascii_lowercase()) {
+            return Err(OpnsenseError::WriteRefused(format!(
+                "{uuid} is the target of more than one action; combine them into one"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Refuse outbound NAT changes while the device hides manual rules.
@@ -152,7 +170,17 @@ async fn refuse_duplicate_labels(
     client: &OpnsenseClient,
     mutations: &[StagedMutation],
 ) -> Result<(), OpnsenseError> {
-    let mut staged_labels: Vec<(ResourceKind, &str)> = Vec::new();
+    // A label an update assigns is as taken as an existing one: a lost create
+    // answer would otherwise be matched to the renamed resource.
+    let mut staged_labels: Vec<(ResourceKind, &str)> = mutations
+        .iter()
+        .filter_map(|mutation| match mutation {
+            StagedMutation::Update { kind, body, .. } => {
+                kind.spec().label_of(body).map(|label| (*kind, label))
+            }
+            _ => None,
+        })
+        .collect();
     let mut existing: Option<(ResourceKind, Vec<Value>)> = None;
     for mutation in mutations {
         let StagedMutation::Create { kind, body } = mutation else {
@@ -169,7 +197,7 @@ async fn refuse_duplicate_labels(
             )))
         };
         if staged_labels.contains(&(*kind, label)) {
-            return refuse("another create in this change set has the same label");
+            return refuse("another action in this change set has the same label");
         }
         staged_labels.push((*kind, label));
         // One listing per kind: a change set stages a single kind.

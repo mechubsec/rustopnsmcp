@@ -106,6 +106,9 @@ pub(crate) struct Window {
     /// Mutations an earlier, partial revert already undid.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub reverted: BTreeSet<usize>,
+    /// A revert has started, so the change can no longer be confirmed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reverting: bool,
 }
 
 impl Window {
@@ -211,6 +214,7 @@ impl OpnsenseServer {
             ),
             created: outcome.created_uuids.clone().into_iter().collect(),
             reverted: BTreeSet::new(),
+            reverting: false,
         };
         let mut pending = claimed.clone();
         pending.task_id = Some(window.task_id());
@@ -281,6 +285,24 @@ impl OpnsenseServer {
         let client = self
             .client_for(&record.device)
             .map_err(|_| format!("unknown device '{}'", record.device))?;
+        if window.reverting {
+            // An earlier pass may have re-created a deleted object and then
+            // lost the answer, or this server stopped before recording it.
+            for (index, mutation) in mutations.iter().enumerate() {
+                let StagedMutation::Delete { uuid, .. } = mutation else {
+                    continue;
+                };
+                let Some(prior) = preimage.get(uuid).filter(|_| !reverted.contains(&index)) else {
+                    continue;
+                };
+                let restored = client.is_restored(kind, &prior).await.map_err(|error| {
+                    format!("could not check what is already restored: {error}")
+                })?;
+                if restored {
+                    reverted.insert(index);
+                }
+            }
+        }
         let created: HashMap<usize, String> = window.created.clone().into_iter().collect();
         rollback_remaining(&client, &preimage, &mutations, &created, reverted)
             .await
@@ -298,11 +320,24 @@ impl OpnsenseServer {
     /// the failure is logged and kept for status.
     async fn revert_locked(
         &self,
-        record: ChangeSetRecord,
+        mut record: ChangeSetRecord,
         window: Window,
         reverted: &mut BTreeSet<usize>,
     ) -> Result<(), String> {
         reverted.extend(window.reverted.iter().copied());
+        let started = Window {
+            reverting: true,
+            ..window.clone()
+        };
+        if !window.reverting {
+            record.task_id = Some(started.task_id());
+            // Best effort: a full disk must not stop the revert, and the
+            // failure kept for status also refuses a confirm.
+            let _ = self
+                .coordinator
+                .update_change_set_from(ChangeSetState::Applying, record.clone())
+                .await;
+        }
         let failure = match self.run_revert(&record, &window, reverted).await {
             Ok(()) => {
                 let mut settled = record.clone();
@@ -339,7 +374,7 @@ impl OpnsenseServer {
             progress.task_id = Some(
                 Window {
                     reverted: reverted.clone(),
-                    ..window
+                    ..started
                 }
                 .task_id(),
             );
@@ -443,6 +478,12 @@ impl OpnsenseServer {
                 "confirm refused: only the change set's owner or approver may confirm".to_owned(),
             );
         }
+        if window.reverting || self.revert_failures().contains_key(operation_id) {
+            return Err(
+                "confirm refused: the change is already being reverted; it can no longer be kept"
+                    .to_owned(),
+            );
+        }
         if unix_seconds_now() >= window.confirm_deadline_unix {
             return Err(format!(
                 "confirm refused: the window closed at {}; the change is being reverted",
@@ -504,8 +545,8 @@ impl OpnsenseServer {
                     reverted,
                 );
                 Err(format!(
-                    "the revert did not complete ({failure}); the window stays open and the \
-                     server retries every {} s",
+                    "the revert did not complete ({failure}); the server retries every {} s, \
+                     and the change can no longer be confirmed",
                     self.options.confirm.retry.as_secs()
                 ))
             }

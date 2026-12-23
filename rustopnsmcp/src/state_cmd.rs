@@ -45,6 +45,7 @@ pub async fn run(action: StateAction) -> Result<serde_json::Value, String> {
             state_file.display()
         ));
     }
+    let state_file = crate::changeset_state::absolute_path(&state_file)?;
     let key = approval_digest_key_file
         .as_deref()
         .map(ApprovalDigestKey::load_from_file)
@@ -316,5 +317,24 @@ mod tests {
         .unwrap_err();
         assert!(error.contains("does not exist"), "{error}");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    /// The server accepts a relative `--state-file`, so recovery must too.
+    #[tokio::test]
+    async fn a_relative_state_file_is_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = state_in(&dir);
+        let id = crashed_state(&path).await;
+        let depth = std::env::current_dir().unwrap().components().count() - 1;
+        let relative = Path::new(&"../".repeat(depth)).join(path.strip_prefix("/").unwrap());
+        run(resolve(
+            &relative,
+            &id,
+            StateDisposition::Discarded,
+            &format!("RESOLVED {id} AS DISCARDED"),
+        ))
+        .await
+        .unwrap();
+        assert_eq!(state_of(&path, &id).await, ChangeSetState::Failed);
     }
 }

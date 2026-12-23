@@ -1,0 +1,47 @@
+[
+ {
+  "name": "the lapse was recorded",
+  "tool": "get_opnsense_change_set_status",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^failed$"
+  }
+ },
+ {
+  "name": "confirm after the lapse",
+  "tool": "confirm_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "operation_id": "$op"
+  },
+  "expect": "error",
+  "error_contains": "no open confirm window"
+ },
+ {
+  "name": "the rule is gone",
+  "tool": "list_opnsense_firewall_rules",
+  "arguments": {
+   "device": "opnsense-lab",
+   "search_phrase": "p5_live_window"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/total": "^0$"
+  }
+ },
+ {
+  "name": "back at baseline",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/fingerprint": "$baseline"
+  }
+ }
+]

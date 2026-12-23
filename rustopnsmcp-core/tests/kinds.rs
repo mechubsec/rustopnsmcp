@@ -958,3 +958,50 @@ async fn a_virtual_ip_listing_never_shows_or_matches_the_carp_password() {
     let found = list_virtual_ips(&device.client, &args).await.unwrap();
     assert_eq!(found["total"], 0);
 }
+
+/// Updates are completed from one pre-image, so a second action on the same
+/// resource would undo the first.
+#[tokio::test]
+async fn two_actions_on_one_resource_are_refused() {
+    let device = common::mock(vec![]).await;
+    let update =
+        |body: Value| StagedMutation::update(ResourceKind::DhcpHost, CREATED.to_owned(), body);
+    let error = prepare_plan(
+        &device.client,
+        vec![
+            update(json!({"host": "a"})),
+            update(json!({"ip": "192.0.2.9"})),
+        ],
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("more than one action"),
+        "{error}"
+    );
+    assert!(requests(&device).is_empty());
+}
+
+/// A lost create answer is resolved by label, so a label an update assigns in
+/// the same change set would point at the renamed resource.
+#[tokio::test]
+async fn a_create_may_not_take_a_label_an_update_assigns() {
+    let route = case(ResourceKind::Route);
+    let device = device(&route, json!([]), &route.prior).await;
+    let mut create = route.create.clone();
+    create["descr"] = json!("renamed");
+    let error = prepare_plan(
+        &device.client,
+        vec![
+            StagedMutation::update(
+                ResourceKind::Route,
+                UUID.to_owned(),
+                json!({"descr": "renamed"}),
+            ),
+            StagedMutation::create(ResourceKind::Route, create),
+        ],
+    )
+    .await
+    .unwrap_err();
+    assert!(error.to_string().contains("same label"), "{error}");
+}

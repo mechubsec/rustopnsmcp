@@ -32,6 +32,8 @@ struct DeviceState {
     down: AtomicBool,
     /// The next filter `apply` reports failure, once.
     fail_next_apply: AtomicBool,
+    /// The next `addRule` lands, but its answer is lost, once.
+    lose_next_add_answer: AtomicBool,
     /// `setRule` takes this long to answer, in milliseconds.
     set_rule_delay_ms: AtomicUsize,
     /// `(method, path)` of every request.
@@ -119,6 +121,9 @@ impl DeviceState {
             }
             "/api/firewall/filter/addRule" => {
                 let uuid = self.add_rule(body["rule"].clone());
+                if self.lose_next_add_answer.swap(false, Ordering::SeqCst) {
+                    return (503, json!({"errorMessage": "lost"}));
+                }
                 (200, json!({"result": "saved", "uuid": uuid}))
             }
             "/api/firewall/filter/apply" => {
@@ -549,6 +554,7 @@ fn a_window_survives_the_task_id_round_trip() {
         confirm_deadline_unix: 1_800_000_000,
         created: BTreeMap::from([(1, "uuid-a".to_owned())]),
         reverted: BTreeSet::new(),
+        reverting: false,
     };
     let encoded = window.task_id();
     assert_eq!(
@@ -906,6 +912,7 @@ async fn restarted_with_open_window(deadline_offset: i64) -> (Rig, Planned, Stri
         confirm_deadline_unix: unix_seconds_now().saturating_add_signed(deadline_offset),
         created: BTreeMap::new(),
         reverted: BTreeSet::new(),
+        reverting: false,
     };
     let mut pending = claimed;
     pending.task_id = Some(window.task_id());
@@ -1127,4 +1134,60 @@ async fn the_create_handler_runs_the_plan_checks() {
         )
         .await;
     assert!(failed && text.contains("already exists"), "{text}");
+}
+
+/// Once a cancel has started writing, the change is half gone: confirming it
+/// would record a partial revert as applied and stop the retries.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_whose_revert_has_started_can_no_longer_be_confirmed() {
+    let (rig, uuid) = rig_with_one_rule().await;
+    let planned = rig.plan(vec![rename(&uuid, "changed")]).await;
+    rig.apply(&planned, Some(5)).await;
+    rig.device.down.store(true, Ordering::SeqCst);
+    let (is_error, _, text) = rig
+        .call(
+            "cancel_opnsense_change_set",
+            json!({"device": DEVICE, "change_set_id": planned.id}),
+        )
+        .await;
+    assert!(
+        is_error && text.contains("can no longer be confirmed"),
+        "{text}"
+    );
+    // The recorded flag alone must refuse it, as after a restart.
+    rig.server.set_revert_failure(&planned.id, None);
+    let refused = rig
+        .server
+        .confirm_window(DEVICE, &planned.id, OWNER)
+        .await
+        .unwrap_err();
+    assert!(refused.contains("already being reverted"), "{refused}");
+
+    rig.device.down.store(false, Ordering::SeqCst);
+    rig.wait_for_state(&planned.id, ChangeSetState::Failed)
+        .await;
+    assert_eq!(
+        rig.device.description_of(&uuid).as_deref(),
+        Some("original")
+    );
+}
+
+/// A re-created rule has a new UUID, so a retry must recognise it by content.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recreate_whose_answer_was_lost_is_not_repeated() {
+    let (rig, uuid) = rig_with_one_rule().await;
+    let planned = rig
+        .plan(vec![StagedMutation::delete(
+            ResourceKind::Rule,
+            uuid.clone(),
+        )])
+        .await;
+    rig.apply(&planned, Some(1)).await;
+    rig.device
+        .lose_next_add_answer
+        .store(true, Ordering::SeqCst);
+    rig.wait_for_state(&planned.id, ChangeSetState::Failed)
+        .await;
+    assert_eq!(rig.device.descriptions(), ["original"]);
+    assert_eq!(rig.device.requests_to("/addRule"), 1);
 }

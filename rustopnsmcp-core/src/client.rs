@@ -229,6 +229,34 @@ impl OpnsenseClient {
         Ok(spec.uuids_labelled(&rows, label))
     }
 
+    /// Whether a row equal to `prior`, in every writable field, exists.
+    ///
+    /// For a retried revert: re-creating a deleted resource gives it a new
+    /// uuid, so an attempt whose answer was lost can only be recognised by
+    /// content. A twin that was always there is taken for the restored one,
+    /// which leaves one copy fewer of two identical rows, never a duplicate.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::find_uuids_by_label`] and [`Self::get_item`].
+    pub async fn is_restored(
+        &self,
+        kind: crate::changeset::ResourceKind,
+        prior: &serde_json::Value,
+    ) -> Result<bool, OpnsenseError> {
+        use crate::changeset::flatten_for_write;
+        let spec = kind.spec();
+        let wanted = flatten_for_write(kind, prior);
+        let label = spec.label_of(&wanted).unwrap_or_default();
+        for uuid in self.find_uuids_by_label(kind, label).await? {
+            let live = self.get_item(kind, &uuid).await?;
+            if flatten_for_write(kind, &live) == wanted {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Create a resource of `kind`.
     ///
     /// Persists to `config.xml` immediately; the write is not live until

@@ -43,7 +43,7 @@ pub fn new_change_set_id() -> String {
 }
 
 /// The coordinator requires an absolute path; `--state-file` may be relative.
-fn absolute_path(path: &Path) -> Result<PathBuf, String> {
+pub(crate) fn absolute_path(path: &Path) -> Result<PathBuf, String> {
     std::path::absolute(path).map_err(|error| {
         format!(
             "--state-file {} cannot be made absolute: {error}",
