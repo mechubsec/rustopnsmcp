@@ -39,7 +39,7 @@ async fn users_drop_every_secret_and_report_flags() {
     assert_eq!(
         (
             users[0]["has_otp"].as_bool(),
-            users[0]["has_api_keys"].as_bool(),
+            users[0]["has_api_access"].as_bool(),
             users[0]["has_authorized_keys"].as_bool()
         ),
         (Some(true), Some(true), Some(true))
@@ -47,7 +47,7 @@ async fn users_drop_every_secret_and_report_flags() {
     assert_eq!(
         (
             users[1]["has_otp"].as_bool(),
-            users[1]["has_api_keys"].as_bool(),
+            users[1]["has_api_access"].as_bool(),
             users[1]["has_authorized_keys"].as_bool()
         ),
         (Some(false), Some(false), Some(false))
@@ -55,7 +55,7 @@ async fn users_drop_every_secret_and_report_flags() {
     assert_eq!(
         (
             users[2]["has_otp"].as_bool(),
-            users[2]["has_api_keys"].as_bool(),
+            users[2]["has_api_access"].as_bool(),
             users[2]["has_authorized_keys"].as_bool()
         ),
         (Some(true), Some(false), Some(false))
@@ -121,4 +121,27 @@ async fn cert_report_has_no_key_material_and_sorts_soonest_first() {
     assert!(ca_days > 1000 && items[3]["days_remaining"].as_i64().unwrap() > ca_days);
     assert_eq!(items[3]["kind"], "certificate");
     assert_eq!(items[3]["commonname"], "fw-1.example.org");
+}
+
+/// The server's last redaction pass masks any field with a secret-like name,
+/// which would turn a harmless flag into "[REDACTED]".
+#[tokio::test]
+async fn no_returned_field_name_is_masked_by_the_shared_redactor() {
+    let user = json!([{"uuid": "u-1", "name": "root", "apikeys": "MARKAPIKEY"}]);
+    let device = mock(vec![
+        (ep::USERS_SEARCH, envelope(user)),
+        (
+            ep::CERTS_SEARCH,
+            envelope(json!([cert_row("a", json!("1"))])),
+        ),
+        (ep::CAS_SEARCH, envelope(json!([]))),
+    ])
+    .await;
+    let users = list_users(&device.client, &list_args()).await.unwrap();
+    let certs = cert_expiry_report(&device.client).await.unwrap();
+    for row in [&users["rows"][0], &certs["items"][0]] {
+        for name in row.as_object().unwrap().keys() {
+            assert!(!mecmcp_redact::denylist::is_denylisted_key(name), "{name}");
+        }
+    }
 }

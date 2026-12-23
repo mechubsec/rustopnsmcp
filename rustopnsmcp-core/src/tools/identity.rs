@@ -44,7 +44,6 @@ const USER_FIELDS: FieldAllowlist = FieldAllowlist::new(&[
     "group_memberships",
     "%group_memberships",
     "is_admin",
-    "pwd_changed_at",
     "shell_warning",
 ]);
 
@@ -102,7 +101,7 @@ pub async fn cert_expiry_report(client: &OpnsenseClient) -> Result<Value, Opnsen
     Ok(json!({"total": items.len(), "items": items}))
 }
 
-/// `list_opnsense_users`: users, allow-listed, plus `has_otp`, `has_api_keys`
+/// `list_opnsense_users`: users, allow-listed, plus `has_otp`, `has_api_access`
 /// and `has_authorized_keys` in place of the secrets themselves.
 ///
 /// # Errors
@@ -117,7 +116,10 @@ pub async fn list_users(client: &OpnsenseClient, args: &ListArgs) -> Result<Valu
             let mut user = USER_FIELDS.project(row);
             if let Some(object) = user.as_object_mut() {
                 object.insert("has_otp".to_owned(), json!(is_set(row.get("otp_seed"))));
-                object.insert("has_api_keys".to_owned(), json!(is_set(row.get("apikeys"))));
+                object.insert(
+                    "has_api_access".to_owned(),
+                    json!(is_set(row.get("apikeys"))),
+                );
                 object.insert(
                     "has_authorized_keys".to_owned(),
                     json!(is_set(row.get("authorizedkeys"))),

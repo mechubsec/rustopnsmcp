@@ -10366,7 +10366,7 @@ IPsec phase 1 fields: `name, ikeid, phase1desc, connected, version, local-addrs,
 | `config_backup` (`get_opnsense_config_backup`) | `BackupArgs { device, backup, offset_line, max_bytes }`; `get_text`; redact (D2); return `lines` from `offset_line`, `total_lines`, `next_offset_line`. An empty body is "no such backup": the device answers an unknown id with HTTP 200 and nothing |
 | `config_backup_diff` (`get_opnsense_config_backup_diff`) | `BackupDiffArgs { device, older, newer, max_bytes }`; unescape HTML entities; redact (D2) after the `+`, `-` or space prefix; keep `@@`, `---`, `+++` lines. The device answers an unknown id and an empty diff the same way, so check both ids against the list first |
 | `cert_expiry_report` (`get_opnsense_cert_expiry_report`) | certificates and CAs; allow-list `uuid, refid, descr, name, commonname, caref, cert_type, key_type, digest, valid_from, valid_to, in_use, refcount`; add `kind`, integer `days_remaining` and `expired` from `valid_to` (Unix seconds); soonest first; unparseable dates sort first with null |
-| `list_users` (`list_opnsense_users`) | allow-list `uuid, uid, name, disabled, scope, expires, comment, descr, email, shell, language, group_memberships, %group_memberships, is_admin, pwd_changed_at, shell_warning`; add booleans `has_otp`, `has_api_keys`, `has_authorized_keys` |
+| `list_users` (`list_opnsense_users`) | allow-list `uuid, uid, name, disabled, scope, expires, comment, descr, email, shell, language, group_memberships, %group_memberships, is_admin, shell_warning`; add booleans `has_otp`, `has_api_access`, `has_authorized_keys` |
 | `list_groups` (`list_opnsense_groups`) | allow-list `uuid, gid, name, scope, description, priv, %priv, member, %member, source_networks` |
 
 #### P4-Task D: wiring
