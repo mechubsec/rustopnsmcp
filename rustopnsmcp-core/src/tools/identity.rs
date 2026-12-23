@@ -8,7 +8,7 @@ use crate::client::OpnsenseClient;
 use crate::endpoints;
 use crate::error::OpnsenseError;
 use crate::model::SearchResponse;
-use crate::tools::read::{ListArgs, page_request, search_page, to_json};
+use crate::tools::read::{ListArgs, page_request, search_page, search_visible, to_json};
 use mecmcp_redact::projection::FieldAllowlist;
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -108,27 +108,20 @@ pub async fn cert_expiry_report(client: &OpnsenseClient) -> Result<Value, Opnsen
 /// As [`crate::tools::read::list_interfaces`], minus the search refusal.
 pub async fn list_users(client: &OpnsenseClient, args: &ListArgs) -> Result<Value, OpnsenseError> {
     let page = page_request(args)?;
-    let mut page = search_page(client, endpoints::USERS_SEARCH, args, &page).await?;
-    page.rows = page
-        .rows
-        .iter()
-        .map(|row| {
-            let mut user = USER_FIELDS.project(row);
-            if let Some(object) = user.as_object_mut() {
-                object.insert("has_otp".to_owned(), json!(is_set(row.get("otp_seed"))));
-                object.insert(
-                    "has_api_access".to_owned(),
-                    json!(is_set(row.get("apikeys"))),
-                );
-                object.insert(
-                    "has_authorized_keys".to_owned(),
-                    json!(is_set(row.get("authorizedkeys"))),
-                );
+    let project = |row: &Value| {
+        let mut user = USER_FIELDS.project(row);
+        if let Some(object) = user.as_object_mut() {
+            for (flag, secret) in [
+                ("has_otp", "otp_seed"),
+                ("has_api_access", "apikeys"),
+                ("has_authorized_keys", "authorizedkeys"),
+            ] {
+                object.insert(flag.to_owned(), json!(is_set(row.get(secret))));
             }
-            user
-        })
-        .collect();
-    to_json(&page)
+        }
+        user
+    };
+    to_json(&search_visible(client, endpoints::USERS_SEARCH, args, &page, project).await?)
 }
 
 /// `list_opnsense_groups`: groups, allow-listed.

@@ -7,6 +7,7 @@ mod common;
 use common::{envelope, list_args, mock};
 use rustopnsmcp_core::endpoints as ep;
 use rustopnsmcp_core::tools::identity::{cert_expiry_report, list_groups, list_users};
+use rustopnsmcp_core::tools::read::list_aliases;
 use serde_json::{Value, json};
 
 fn assert_no_markers(output: &Value) {
@@ -143,5 +144,45 @@ async fn no_returned_field_name_is_masked_by_the_shared_redactor() {
         for name in row.as_object().unwrap().keys() {
             assert!(!mecmcp_redact::denylist::is_denylisted_key(name), "{name}");
         }
+    }
+}
+
+/// The device matches a phrase against hidden fields too, so sending it would
+/// let a caller confirm a password hash or a feed password prefix by prefix.
+#[tokio::test]
+async fn a_search_never_matches_or_sends_a_hidden_secret() {
+    let users = json!([
+        {"uuid": "u-1", "name": "root", "descr": "Root User", "password": "$2y$10$MARKPASSWORD", "otp_seed": "MARKOTP"},
+        {"uuid": "u-2", "name": "ops", "descr": "Night Shift", "password": "$2y$10$OTHER"},
+    ]);
+    let aliases =
+        json!([{"uuid": "a-1", "name": "feed", "type": "urltable", "password": "MARKFEEDPASS"}]);
+    let device = mock(vec![
+        (ep::USERS_SEARCH, envelope(users)),
+        (ep::ALIASES_SEARCH, envelope(aliases)),
+    ])
+    .await;
+    let search = |phrase: &str| {
+        let mut args = list_args();
+        args.search_phrase = Some(phrase.to_owned());
+        args
+    };
+    for guess in ["$2y$10$MARK", "MARKOTP"] {
+        let found = list_users(&device.client, &search(guess)).await.unwrap();
+        assert_eq!(found["total"], 0, "{guess}");
+    }
+    let found = list_aliases(&device.client, &search("MARKFEED"))
+        .await
+        .unwrap();
+    assert_eq!(found["total"], 0);
+    let found = list_users(&device.client, &search("shift NIGHT"))
+        .await
+        .unwrap();
+    assert_eq!(found["total"], 1);
+    assert_eq!(found["rows"][0]["name"], "ops");
+    let found = list_aliases(&device.client, &search("Feed")).await.unwrap();
+    assert_eq!(found["total"], 1);
+    for (_, _, body) in device.seen.lock().unwrap().iter() {
+        assert!(body.contains(r#""searchPhrase":"""#), "phrase sent: {body}");
     }
 }

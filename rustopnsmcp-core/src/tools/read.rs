@@ -4,6 +4,7 @@
 //! [`OpnsenseClient`] and returns JSON, so the MCP wiring in the binary crate
 //! is the only place that knows about `rmcp`.
 
+use crate::changeset::fingerprint::whole_collection;
 use crate::client::OpnsenseClient;
 use crate::endpoints;
 use crate::error::OpnsenseError;
@@ -242,6 +243,49 @@ pub(crate) async fn search_page(
     Ok(page_from(parsed.rows, parsed.total, page))
 }
 
+/// [`search_page`] for a collection whose rows hold secrets.
+///
+/// The device matches a phrase against every field of a row, hidden ones
+/// included, so `total` would confirm a guessed secret one prefix at a time.
+/// The phrase is therefore never sent: rows are projected and redacted first,
+/// then matched here (every word, any field, ignoring case, as the device does).
+pub(crate) async fn search_visible(
+    client: &OpnsenseClient,
+    path: &str,
+    args: &ListArgs,
+    page: &PageRequest,
+    project: impl Fn(&serde_json::Value) -> serde_json::Value,
+) -> Result<Page, OpnsenseError> {
+    let phrase = args.search_phrase.as_deref().unwrap_or_default();
+    let words: Vec<String> = phrase.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        let mut listed = search_page(client, path, args, page).await?;
+        listed.rows = listed.rows.iter().map(project).collect();
+        return Ok(listed);
+    }
+    let mut rows: Vec<serde_json::Value> = whole_collection(client, path)
+        .await?
+        .iter()
+        .map(project)
+        .collect();
+    rows.iter_mut().for_each(mecmcp_redact::redact_json_value);
+    rows.retain(|row| {
+        let fields: Vec<String> = row
+            .as_object()
+            .into_iter()
+            .flat_map(|object| object.values())
+            .map(|value| match value {
+                serde_json::Value::String(text) => text.to_lowercase(),
+                other => other.to_string().to_lowercase(),
+            })
+            .collect();
+        words
+            .iter()
+            .all(|word| fields.iter().any(|field| field.contains(word)))
+    });
+    Ok(page_slice(rows, page))
+}
+
 pub(crate) fn to_json(page: &Page) -> Result<serde_json::Value, OpnsenseError> {
     serde_json::to_value(page).map_err(|error| OpnsenseError::Malformed(error.to_string()))
 }
@@ -432,7 +476,7 @@ pub async fn list_aliases(
     args: &ListArgs,
 ) -> Result<serde_json::Value, OpnsenseError> {
     let page = page_request(args)?;
-    to_json(&search_page(client, endpoints::ALIASES_SEARCH, args, &page).await?)
+    to_json(&search_visible(client, endpoints::ALIASES_SEARCH, args, &page, Clone::clone).await?)
 }
 
 /// `list_opnsense_routes`: static routes, one page.
