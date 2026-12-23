@@ -11,5 +11,6 @@ pub mod endpoints;
 pub mod error;
 pub mod inventory;
 pub mod model;
+pub mod policy;
 pub mod testing;
 pub mod tools;

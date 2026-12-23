@@ -57,6 +57,7 @@ impl AddDeviceArgs {
                 api_secret_env: None,
                 api_secret_file: Some(self.api_secret_file),
                 ca_pem_path: self.ca_pem_path,
+                policy: None,
             },
         )
     }

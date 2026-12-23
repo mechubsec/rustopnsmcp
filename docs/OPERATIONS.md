@@ -22,6 +22,24 @@ It does not reload command-line flags, TLS certificate and key
 (`--tls-cert`, `--tls-key`), the HMAC key, or the unit. Those need
 `systemctl restart rustopnsmcp`.
 
+### Write policy
+
+Change sets are refused unless `devices.json` allows them. A top-level
+`policy` applies to every device; a device's own `policy` adds to it:
+
+```json
+{"version": 1, "policy": {"allow": ["create rule", "update"]}, "devices": {}}
+```
+
+Each entry is a whole-token prefix over `<operation> <kind>`: the operation is
+`create`, `update` or `delete`, and the kind (`alias`, `rule`, and so on) is
+optional, so `update` allows updating every kind. A device with no policy
+anywhere refuses every change-set creation and apply; reads are unaffected. A
+malformed entry (a glob character, an unknown word, more than two words) or an
+unknown key inside `policy` refuses the load, and a reload then keeps the
+previous inventory. `add_device` never writes a policy and leaves existing ones
+as they are.
+
 A reload is not all-or-nothing. If `devices.json` fails to parse or its schema
 check fails, the previous inventory is kept and the client rebuild is skipped.
 But if it parses and a client cannot then be built, the new inventory is already

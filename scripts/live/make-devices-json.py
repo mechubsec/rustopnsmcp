@@ -10,6 +10,7 @@ base = "/etc/rustopnsmcp/credentials/"
 json.dump(
     {
         "version": 1,
+        "policy": {"allow": ["create", "update", "delete"]},
         "devices": {
             "opnsense-lab": {
                 "endpoint": endpoint,
