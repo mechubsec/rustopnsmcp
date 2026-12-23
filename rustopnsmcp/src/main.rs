@@ -202,7 +202,7 @@ async fn main() -> Result<()> {
     served
 }
 
-/// Load TLS configuration for the listener.
+/// Load TLS configuration for the listener and reload it on every SIGHUP.
 ///
 /// # Errors
 ///
@@ -215,9 +215,18 @@ fn load_listener_tls(args: &mecmcp_runtime::cli::Cli) -> Result<Option<Arc<rustl
         (None, None) => Ok(None),
         (Some(cert), Some(key)) => {
             let provider = rustls::crypto::aws_lc_rs::default_provider();
-            mecmcp_transport::load_tls(cert, key, Arc::new(provider))
-                .context("loading listener TLS")
-                .map(Some)
+            let (tls, reloader) =
+                mecmcp_transport::load_tls_reloadable(cert, key, None, Arc::new(provider))
+                    .context("loading listener TLS")?;
+            // Its own SIGHUP listener, so it runs whatever else is configured to reload.
+            mecmcp_runtime::signals::install_hup_handler(move || match reloader.reload() {
+                Ok(()) => tracing::info!("listener TLS certificate reloaded"),
+                Err(error) => {
+                    tracing::error!(%error, "listener TLS certificate reload failed; keeping the previous one");
+                }
+            })
+            .context("installing the listener TLS reload handler")?;
+            Ok(Some(tls))
         }
     }
 }
