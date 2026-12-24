@@ -23,6 +23,16 @@ const TOOLS: [&str; 3] = [
 
 /// Call `tool` once, with the flag as given, and return the audit output.
 fn audited_call(tool: &str, allow_direct_commit: bool, confirm: Option<bool>) -> String {
+    audited_call_with(tool, allow_direct_commit, confirm, serde_json::json!({}))
+}
+
+/// As [`audited_call`], with `extra` arguments added to the defaults.
+fn audited_call_with(
+    tool: &str,
+    allow_direct_commit: bool,
+    confirm: Option<bool>,
+    extra: serde_json::Value,
+) -> String {
     run_with_capture(|| {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -61,10 +71,16 @@ fn audited_call(tool: &str, allow_direct_commit: bool, confirm: Option<bool>) ->
             if let Some(confirm) = confirm {
                 arguments["confirm"] = confirm.into();
             }
+            arguments
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
             // Only the arguments the tool takes: the others are unknown fields.
             let wanted: &[&str] = match tool {
-                "upgrade_opnsense_firmware" => &["device", "action", "confirm"],
-                "revert_opnsense_config_backup" => &["device", "backup", "confirm"],
+                "upgrade_opnsense_firmware" => &["device", "action", "confirm", "expected_target"],
+                "revert_opnsense_config_backup" => {
+                    &["device", "backup", "confirm", "expected_newest_backup"]
+                }
                 _ => &["device", "confirm"],
             };
             arguments
@@ -117,4 +133,49 @@ fn a_confirmed_call_under_the_flag_is_audited_as_allowed() {
         );
         assert!(!captured.contains("direct_commit_disabled"), "{captured}");
     }
+}
+
+#[test]
+fn a_confirmed_call_records_what_it_acts_on_bounded() {
+    let long = "x".repeat(500);
+    let captured = audited_call_with(
+        "upgrade_opnsense_firmware",
+        true,
+        Some(true),
+        serde_json::json!({"action": "update", "expected_target": long}),
+    );
+    assert!(captured.contains("firmware_action=update"), "{captured}");
+    assert!(
+        captured.contains(&format!("expected_target={}", "x".repeat(128))),
+        "{captured}"
+    );
+    assert!(!captured.contains(&"x".repeat(129)), "{captured}");
+
+    let captured = audited_call_with(
+        "revert_opnsense_config_backup",
+        false,
+        Some(true),
+        serde_json::json!({"backup": "config-1.xml", "expected_newest_backup": "config-2.xml"}),
+    );
+    assert!(captured.contains("backup_id=config-1.xml"), "{captured}");
+    assert!(
+        captured.contains("expected_newest_backup=config-2.xml"),
+        "{captured}"
+    );
+
+    // A plan is not a commit, and a value that is not a string is not recorded.
+    let captured = audited_call_with(
+        "revert_opnsense_config_backup",
+        true,
+        Some(false),
+        serde_json::json!({"backup": "config-1.xml"}),
+    );
+    assert!(!captured.contains("backup_id="), "{captured}");
+    let captured = audited_call_with(
+        "upgrade_opnsense_firmware",
+        true,
+        Some(true),
+        serde_json::json!({"expected_target": 7}),
+    );
+    assert!(!captured.contains("expected_target="), "{captured}");
 }

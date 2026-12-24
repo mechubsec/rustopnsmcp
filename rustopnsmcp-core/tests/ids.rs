@@ -130,7 +130,7 @@ async fn every_other_answer_is_an_error() {
             .await
             .unwrap_err();
         assert!(
-            matches!(error, OpnsenseError::WriteRefused(_)),
+            matches!(error, OpnsenseError::DeviceText { .. }),
             "{answer}: {error}"
         );
     }

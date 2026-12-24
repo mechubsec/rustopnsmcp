@@ -2227,6 +2227,11 @@ impl ServerHandler for OpnsenseServer {
         if let Some(change_set_id) = audit::change_set_id_hint(request.arguments.as_ref()) {
             audit.meta("change_set_id", change_set_id);
         }
+        if confirmed_direct_commit {
+            for (field, value) in audit::direct_commit_hints(request.arguments.as_ref()) {
+                audit.meta(field, value);
+            }
+        }
 
         if let Err(error) = authorize_call(caller, &tool, device.as_deref(), WRITE_TOOLS) {
             audit.deny("scope");

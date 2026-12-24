@@ -2,7 +2,7 @@
 
 use crate::client::{OpnsenseClient, validate_uuid};
 use crate::endpoints;
-use crate::error::{OpnsenseError, sanitize_detail};
+use crate::error::OpnsenseError;
 use mecmcp_redact::projection::FieldAllowlist;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -88,9 +88,9 @@ pub async fn plan_ids_rules_update(
 /// ends. It is sent once and never retried.
 ///
 /// # Errors
-/// [`OpnsenseError::WriteRefused`] when `confirm` is not `true`, no ruleset is
-/// enabled (the job would do nothing and still answer `OK`), or the device does
-/// not answer with a job id; [`OpnsenseError::OutcomeUnknown`] when the answer
+/// [`OpnsenseError::WriteRefused`] when `confirm` is not `true` or no ruleset is
+/// enabled (the job would do nothing and still answer `OK`);
+/// [`OpnsenseError::DeviceText`] when the device does not answer with a job id; [`OpnsenseError::OutcomeUnknown`] when the answer
 /// is lost.
 pub async fn update_ids_rules(
     client: &OpnsenseClient,
@@ -113,11 +113,11 @@ pub async fn update_ids_rules(
     // A detached start answers the job's UUID; every failure answers a word.
     let job = answer.get("status").and_then(Value::as_str).map(str::trim);
     if !job.is_some_and(|job| validate_uuid(job).is_ok()) {
-        return Err(OpnsenseError::WriteRefused(format!(
-            "the device did not confirm that the rule update started: {}; plan again and \
-             compare modified_local before retrying",
-            sanitize_detail(&answer.to_string())
-        )));
+        return Err(OpnsenseError::with_device_text(
+            "the device did not confirm that the rule update started; its answer follows, \
+             plan again and compare modified_local before retrying",
+            &answer.to_string(),
+        ));
     }
     Ok(json!({
         "started": true,

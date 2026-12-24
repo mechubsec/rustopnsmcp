@@ -72,6 +72,24 @@ pub(crate) fn change_set_id_hint(arguments: Option<&JsonObject>) -> Option<Strin
         .map(|value| bounded(value.to_owned()))
 }
 
+/// What a confirmed direct commit acts on, for its audit record: the
+/// firmware action, the backup id and the expected target or newest backup,
+/// each only when it is a string, bounded like the other hints.
+pub(crate) fn direct_commit_hints(arguments: Option<&JsonObject>) -> Vec<(&'static str, String)> {
+    [
+        ("firmware_action", "action"),
+        ("backup_id", "backup"),
+        ("expected_target", "expected_target"),
+        ("expected_newest_backup", "expected_newest_backup"),
+    ]
+    .into_iter()
+    .filter_map(|(field, argument)| {
+        let value = arguments?.get(argument)?.as_str()?;
+        Some((field, bounded(value.to_owned())))
+    })
+    .collect()
+}
+
 /// Open the scope for one call.
 pub(crate) fn open(
     caller: Option<&CallerCtx<NoGrant>>,

@@ -196,6 +196,14 @@ impl OpnsenseClient {
         what: &str,
     ) -> Result<serde_json::Value, OpnsenseError> {
         self.post(path, body).await.map_err(|error| {
+            // An upstream body is device text: name the status only.
+            if let OpnsenseError::Upstream { status, .. } = &error
+                && error.is_indeterminate()
+            {
+                return OpnsenseError::OutcomeUnknown(format!(
+                    "{what}: the device returned HTTP {status}"
+                ));
+            }
             if error.is_indeterminate() || matches!(error, OpnsenseError::Malformed(_)) {
                 return OpnsenseError::OutcomeUnknown(format!("{what}: {error}"));
             }

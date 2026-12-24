@@ -128,10 +128,10 @@ fn offered_target(
     status: &Value,
 ) -> Result<Option<String>, OpnsenseError> {
     if job_state != "ready" {
-        return Err(refuse(format!(
-            "a firmware job holds the lock (state {}); plan again when it is ready",
-            sanitize_detail(job_state)
-        )));
+        return Err(OpnsenseError::with_device_text(
+            "a firmware job holds the lock; its state follows, plan again when it is ready",
+            job_state,
+        ));
     }
     let offered = text(status, "/status").unwrap_or_default();
     let wanted = match action {
@@ -140,10 +140,13 @@ fn offered_target(
         FirmwareAction::Upgrade => "upgrade",
     };
     if offered != wanted {
-        return Err(refuse(format!(
-            "the last check does not offer a {wanted} (status {}); run action check and plan again",
-            sanitize_detail(offered)
-        )));
+        return Err(OpnsenseError::with_device_text(
+            format!(
+                "the last check does not offer a {wanted}; the status follows, run action \
+                 check and plan again"
+            ),
+            offered,
+        ));
     }
     let target = match action {
         FirmwareAction::Upgrade => text(status, "/upgrade_major_version"),
@@ -245,10 +248,11 @@ pub async fn plan_firmware_action(
 /// [`OpnsenseError::OutcomeUnknown`]; the POST is never retried.
 ///
 /// # Errors
-/// [`OpnsenseError::WriteRefused`] when `confirm` is not `true`, the target
-/// argument does not fit the action, the device is busy, the last check does
-/// not offer this action, or `expected_target` is not the offered target, or
-/// the device does not answer `status: ok` with a job id;
+/// [`OpnsenseError::WriteRefused`] when `confirm` is not `true` or the target
+/// argument does not fit the action; [`OpnsenseError::DeviceText`] (our message,
+/// the device's text apart) when the device is busy, the last check does not
+/// offer this action, `expected_target` is not the offered target, or the
+/// device does not answer `status: ok` with a job id;
 /// [`OpnsenseError::OutcomeUnknown`] when the answer to the POST is lost.
 pub async fn run_firmware_action(
     client: &OpnsenseClient,
@@ -279,12 +283,10 @@ pub async fn run_firmware_action(
     let (job_state, status) = read_state(client).await?;
     let target = offered_target(args.action, &job_state, &status)?;
     if target != args.expected_target {
-        return Err(refuse(format!(
-            "expected_target is not what the device offers now ({}); plan again",
-            target
-                .as_deref()
-                .map_or_else(|| "none".to_owned(), sanitize_detail)
-        )));
+        return Err(OpnsenseError::with_device_text(
+            "expected_target is not what the device offers now; the offer follows, plan again",
+            target.as_deref().unwrap_or("none"),
+        ));
     }
 
     let what = format!("firmware {}", args.action.name());
@@ -295,11 +297,13 @@ pub async fn run_firmware_action(
         .map(str::trim)
         .unwrap_or_default();
     if text(&answer, "/status") != Some("ok") || job_id.is_empty() {
-        return Err(refuse(format!(
-            "the device did not confirm that {what} started: {}; plan again to read its state \
-             before retrying",
-            sanitize_detail(&answer.to_string())
-        )));
+        return Err(OpnsenseError::with_device_text(
+            format!(
+                "the device did not confirm that {what} started; its answer follows, plan \
+                 again to read its state before retrying"
+            ),
+            &answer.to_string(),
+        ));
     }
     Ok(json!({
         "action": args.action.name(),

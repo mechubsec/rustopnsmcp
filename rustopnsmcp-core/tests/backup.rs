@@ -628,7 +628,7 @@ async fn anything_but_reverted_is_an_error() {
                 .await
                 .unwrap_err();
         assert!(
-            matches!(error, OpnsenseError::WriteRefused(_)),
+            matches!(error, OpnsenseError::DeviceText { .. }),
             "{answer}: {error}"
         );
         assert_eq!(writes(&device).len(), 1);
@@ -643,6 +643,9 @@ async fn a_lost_revert_answer_says_the_outcome_is_unknown_and_is_never_retried()
         .unwrap_err();
     assert!(matches!(error, OpnsenseError::OutcomeUnknown(_)), "{error}");
     assert!(error.to_string().contains("plan again"), "{error}");
+    // The body the device sent is its own text: only the status is named.
+    assert!(error.to_string().contains("HTTP 503"), "{error}");
+    assert!(!error.to_string().contains("errorMessage"), "{error}");
     assert_eq!(writes(&device).len(), 1);
 }
 

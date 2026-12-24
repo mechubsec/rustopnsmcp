@@ -583,8 +583,9 @@ pub async fn plan_config_revert(
 ///
 /// # Errors
 /// [`OpnsenseError::WriteRefused`] when `confirm` is not `true`,
-/// `expected_newest_backup` is missing or no longer the newest, the plan's
-/// refusals apply, or the device answers anything but `reverted`;
+/// `expected_newest_backup` is missing or the plan's refusals apply;
+/// [`OpnsenseError::DeviceText`] when the newest backup is no longer the
+/// expected one or the device answers anything but `reverted`;
 /// [`OpnsenseError::OutcomeUnknown`] when the answer is lost or the live
 /// configuration after a `reverted` answer is not the requested backup.
 pub async fn revert_config_backup(
@@ -610,9 +611,10 @@ pub async fn revert_config_backup(
         .ok_or_else(|| OpnsenseError::Malformed("the plan has no newest backup".to_owned()))?
         .to_owned();
     if newest != expected {
-        return Err(OpnsenseError::WriteRefused(format!(
-            "the newest backup is now {newest}, not {expected}; plan again"
-        )));
+        return Err(OpnsenseError::with_device_text(
+            format!("the newest backup is not {expected}; plan again"),
+            &newest,
+        ));
     }
     let answer = client
         .post_once(
@@ -622,11 +624,11 @@ pub async fn revert_config_backup(
         )
         .await?;
     if answer.get("status").and_then(serde_json::Value::as_str) != Some("reverted") {
-        return Err(OpnsenseError::WriteRefused(format!(
-            "the device did not confirm the revert: {}; plan again to read its state before \
-             retrying",
-            crate::error::sanitize_detail(&answer.to_string())
-        )));
+        return Err(OpnsenseError::with_device_text(
+            "the device did not confirm the revert; its answer follows, plan again to read its \
+             state before retrying",
+            &answer.to_string(),
+        ));
     }
     // The revert has happened: a failed re-read must not look like a failure.
     let new_newest = backup_items(client).await.ok().and_then(|items| {
