@@ -8,7 +8,7 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [1.0.0] - 2026-12-23
 
-The first release. It is verified live against OPNsense 26.7.5 only.
+The first release. It is verified live against OPNsense 26.7.5 and 26.7.11 only.
 
 ### Added
 

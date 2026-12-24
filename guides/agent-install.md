@@ -38,7 +38,7 @@ before you run it.
 | Service user and unit | `rustopnsmcp`, `rustopnsmcp.service` |
 | Config and secrets | `/etc/rustopnsmcp/devices.json` (shape in `devices.example.json`), OPNsense API key and secret in `/etc/rustopnsmcp/credentials.env` under the names the inventory's `api_key_env` and `api_secret_env` give, `/etc/rustopnsmcp/audit-hmac.key`, bearer store `/var/lib/rustopnsmcp/tokens.json` |
 | Platform | Linux. The LXC install needs an unprivileged Debian 13 LXC with `nesting=1` (the binary needs a newer glibc than Debian 12 has) |
-| OPNsense version | Verified against OPNsense 26.7.5 only. The repo does not state a minimum or document other versions; say so |
+| OPNsense version | Verified against OPNsense 26.7.5 and 26.7.11 only. The repo does not state a minimum or document other versions; say so |
 
 ## 1. Detect your environment
 
@@ -168,7 +168,7 @@ Ask once, with a recommended default for each:
    key and secret in the firewall's UI. The key and secret never go in chat, in
    the JSON or on a command line. Recommend a dedicated API user with the least
    privilege that works; the repo does not document a minimum privilege set.
-4. **OPNsense version.** Ask for each firewall's version. Only 26.7.5 is
+4. **OPNsense version.** Ask for each firewall's version. Only 26.7.5 and 26.7.11 are
    verified; tell the user that anything else is untested.
 5. **Access.** Start with a read-only token: `--tools '*'` grants every read
    tool and no write tool. Scope `--devices` to the firewalls the user named
