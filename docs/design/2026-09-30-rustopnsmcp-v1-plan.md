@@ -10537,8 +10537,8 @@ interface change) are met and tested.
 
 - [x] P7.1 Write the detailed plan for this phase (writing-plans format) against the code as it stands after the previous gate, append it to this file, and get the reviewer's approval.
 - [x] P7.2 Full security review (security reviewer): auth scopes; redaction of OPNsense secrets (API keys, PSKs, private keys, certificates, user hashes); change-set safety. No open High or Critical findings.
-- [ ] P7.3 v1.0.0 release PR (release engineer): workspace version 1.0.0, `CHANGELOG.md`, `scripts/parity-check.sh --phase P7` and `scripts/check-mecmcp-pin.sh` green. The board approves the v1.0.0 tag; then the signed tag, and the image digest, signed tarball and SBOM verified through the mecmcp release workflows.
-- [ ] P7.4 Deploy to the `test-twoperson-opnsense` / `test-labmode-opnsense` pair (deploy engineer), with a smoke run of the fleet-meta tools and one alias change set on each.
+- [x] P7.3 v1.0.0 release PR (release engineer): workspace version 1.0.0, `CHANGELOG.md`, `scripts/parity-check.sh --phase P7` and `scripts/check-mecmcp-pin.sh` green. The board approves the v1.0.0 tag; then the signed tag, and the image digest, signed tarball and SBOM verified through the mecmcp release workflows.
+- [x] P7.4 Deploy to the `test-twoperson-opnsense` / `test-labmode-opnsense` pair (deploy engineer), with a smoke run of the fleet-meta tools and one alias change set on each.
 - [ ] P7.5 After the board's production approval, deploy `prod-opnsmcp` in lab mode (deploy engineer), and take a baseline snapshot before first start.
 - [ ] P7.6 The v1.0 gate report on the epic: what merged, the release artifacts, the deploy health, and the spec §1 done criteria checked off.
 
@@ -10559,11 +10559,26 @@ interface change) are met and tested.
 - [x] **P7-A Review, first part.** Every read tool, authorization, change-set safety. One medium leak found and fixed (#98); no open High or Critical.
 - [x] **P7-B Review, second part.** Direct commits and leases, signed off once the fixes in #99 were in.
 - [x] **P7-C Release PR:** version 1.0.0, CHANGELOG, README and guide wording, allowlist entry; `parity-check --phase P7`, the pin check, the package built and smoke-tested locally.
-- [ ] **P7-D Prerequisites (maintainer):** the board's approval of the v1.0.0 tag (given 2026-12-23, once the repository exists); the Docker Hub repository `mechub/rustopnsmcp`.
-- [ ] **P7-E Tag and publish:** signed tag, image workflow, GitHub release, tarball workflow; verify per D4. After the first push the maintainer makes the GHCR package public.
-- [ ] **P7-F Test pair:** install the tarball on both rigs; on each, `opnsmcp_status`, `get_device_list`, `gather_device_facts`, and one alias change set applied and rolled back; on the two-person rig the approval comes from a second principal.
+- [x] **P7-D Prerequisites (maintainer):** the board's approval of the v1.0.0 tag (given 2026-12-23, once the repository exists); the Docker Hub repository `mechub/rustopnsmcp`.
+- [x] **P7-E Tag and publish:** signed tag, image workflow, GitHub release, tarball workflow; verify per D4. After the first push the maintainer makes the GHCR package public.
+- [x] **P7-F Test pair:** install the tarball on both rigs; on each, `opnsmcp_status`, `get_device_list`, `gather_device_facts`, and one alias change set applied and rolled back; on the two-person rig the approval comes from a second principal.
 - [ ] **P7-G Production:** after the board's approval, create `prod-opnsmcp`, record its address in the IPAM registry, snapshot it before first start, and deploy in lab mode.
 - [ ] **P7-H Gate report** on mecmcp#425.
+
+**Release and test pair, 2026-12-24.** The signed tag `v1.0.0` points at `697418b`, the
+commit the live suites ran on. Two dependency updates merged after it are not in the release.
+
+- Image `sha256:967e3fa9e32c9805d2cf9f98247e59f22faf8292f63e02c6005d26a62b0f5ea8` for
+  `1.0.0`, `1.0` and `latest`, the same digest on GHCR and Docker Hub. The documented cosign
+  commands pass for both images, and the SBOM attestation verifies on GHCR.
+- Tarball checksum and cosign bundle verify. A wrong tag in the check is refused.
+- Both rigs run the binary from that tarball, put there by its own installer
+  (`ffca8d52c6f0eca790f9e52243212831ca5b68e83fb754f5574cd784302a5092`). `readyz` answered
+  200, a call without a token 401, and the journal had no errors.
+- On each rig 38 of the 40 reads passed. The two FRR reads answered that os-frr is not
+  installed, which is true since the lab rollback; both had passed with it installed.
+- An alias was created and removed again through change sets on both rigs. On the two-person
+  rig a second principal approved. The device ended at its baseline fingerprint.
 
 ---
 
