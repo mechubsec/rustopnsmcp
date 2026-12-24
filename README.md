@@ -44,6 +44,11 @@ Limits, stated plainly:
 - Applying filter rules opens a confirm window that this server enforces, not the
   firewall (OPNsense 26.7 removed savepoints). A rule that cuts the server off
   also blocks the revert until it can reach the firewall again.
+- The three direct-commit tools change the device with no change set, no
+  approval step and no automatic rollback. Without `confirm: true` each returns
+  a plan; with it, each needs `--allow-direct-commit`. Device leases in
+  `--device-lease-dir` (default `/var/lib/rustopnsmcp/device-leases`) keep two
+  servers from writing to one device at once.
 - Virtual IPs in CARP mode cannot be changed, and outbound NAT only in hybrid or
   manual mode.
 - Automatic and legacy filter rules can be listed but not changed.
@@ -58,6 +63,7 @@ Limits, stated plainly:
 | Diagnostics | `list_opnsense_pf_states`, `list_opnsense_arp`, `list_opnsense_ndp`, `get_opnsense_pf_statistics`, `list_opnsense_firewall_log`, `get_opnsense_activity`, `get_opnsense_carp_status` |
 | VPN, DHCP, DNS, routing | `get_opnsense_vpn_report`, `list_opnsense_dhcpv6_leases`, `list_opnsense_unbound_overrides`, `get_opnsense_unbound_stats`, `list_opnsense_frr_bgp_neighbors`, `list_opnsense_frr_routes` |
 | Backups, certificates, accounts | `list_opnsense_config_backups`, `get_opnsense_config_backup`, `get_opnsense_config_backup_diff`, `get_opnsense_cert_expiry_report`, `list_opnsense_users`, `list_opnsense_groups` |
+| Direct commits (`--allow-direct-commit`) | `upgrade_opnsense_firmware`, `revert_opnsense_config_backup`, `update_opnsense_ids_rules` |
 | Change control | `get_opnsense_config_fingerprint`, `create_opnsense_change_set`, `approve_opnsense_change_set`, `apply_opnsense_change_set`, `confirm_opnsense_change_set`, `cancel_opnsense_change_set`, `get_opnsense_change_set_status`, `list_opnsense_change_sets` |
 
 Design and scope: [mecmcp#425](https://github.com/mechubsec/mecmcp/issues/425).

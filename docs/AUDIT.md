@@ -61,7 +61,7 @@ a mutating tool; see Scope below):
 | `authorization` | `allowed`, `denied`, or `no_auth` (stdio, or `--allow-no-auth`). |
 | `result` | `ok`, `error`, `denied` or `unsettled` (the client disconnected before an outcome). |
 | `error_kind`, `error` | For `error`: a stable category (`tool_error`, `rejected`, `unexpected_response`, `timeout`, and so on) and a fixed bounded message. |
-| `reason` | For `denied`: why. `insufficient_scope` for a token scope refusal; `direct_commit_disabled` for a direct-commit tool called without `--allow-direct-commit` (the flag exists in this build; its tools are not in the tool list yet). |
+| `reason` | For `denied`: why. `insufficient_scope` for a token scope refusal; `direct_commit_disabled` for a direct-commit tool called with `confirm: true` without `--allow-direct-commit`. A confirmed call under the flag carries `direct_commit_allowed=true`. |
 | `duration_ms` | Wall time of the call. |
 | `metadata` | Non-secret key=value detail. `layer=preflight` on transport records. |
 

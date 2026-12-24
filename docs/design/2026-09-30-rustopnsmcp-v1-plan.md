@@ -10470,11 +10470,11 @@ and is retried. Those rest on the mock tests.
 **Gate (spec §4):** each operation is refused without `--allow-direct-commit` and works with it, on opnsense-lab.
 
 - [x] P6.1 Write the detailed plan for this phase (writing-plans format) against the code as it stands after the previous gate, append it to this file, and get the reviewer's approval.
-- [ ] P6.2 mecmcp-device leases: a `mecmcp-device` dependency at the one mecmcp pin, `--device-lease-dir` (default `/var/lib/rustopnsmcp/device-leases`, added to tmpfiles and the unit). Delete the two `until=P6` allowlist entries.
-- [ ] P6.3 `upgrade_opnsense_firmware`: plan (check, available versions, reboot needed) unless `confirm=true`; with `confirm=true`, take a device lease and run update or upgrade and reboot. `DirectCommitPolicy::check` refuses with audit reason `direct_commit_disabled` without the flag.
-- [ ] P6.4 `revert_opnsense_config_backup`: config.xml backup revert, behind the same policy.
-- [ ] P6.5 `update_opnsense_ids_rules`: Suricata rule update, behind the same policy.
-- [ ] P6.6 Add the three names to `TOOL_NAMES` and `WRITE_TOOLS`; `audit_coverage` and `parity-check --phase P6` green. Tests that each tool without the flag produces a `Denied { reason: "direct_commit_disabled" }` audit record.
+- [x] P6.2 mecmcp-device leases: a `mecmcp-device` dependency at the one mecmcp pin, `--device-lease-dir` (default `/var/lib/rustopnsmcp/device-leases`, added to tmpfiles and the unit). Delete the two `until=P6` allowlist entries.
+- [x] P6.3 `upgrade_opnsense_firmware`: plan (check, available versions, reboot needed) unless `confirm=true`; with `confirm=true`, take a device lease and run update or upgrade and reboot. `DirectCommitPolicy::check` refuses with audit reason `direct_commit_disabled` without the flag.
+- [x] P6.4 `revert_opnsense_config_backup`: config.xml backup revert, behind the same policy.
+- [x] P6.5 `update_opnsense_ids_rules`: Suricata rule update, behind the same policy.
+- [x] P6.6 Add the three names to `TOOL_NAMES` and `WRITE_TOOLS`; `audit_coverage` and `parity-check --phase P6` green. Tests that each tool without the flag produces a `Denied { reason: "direct_commit_disabled" }` audit record.
 - [ ] P6.7 Gate evidence: each tool refused without the flag and working with it on opnsense-lab (the firmware upgrade against the `baseline-seeded` snapshot, reset afterwards).
 
 ### P6 — Detailed plan
@@ -10494,8 +10494,8 @@ and is retried. Those rest on the mock tests.
 
 **Tasks**
 
-- [ ] **P6-A Core** (`tools/firmware.rs`, `tools/ids.rs`, `tools/backup.rs`, `endpoints.rs`, `client.rs`): plan and act functions for the three tools, D2 to D6, against the mock device.
-- [ ] **P6-B Server** (`server/`, `cli.rs`, `startup.rs`, `main.rs`, packaging): register the tools, D1, D7 and D8, audit, README, OPERATIONS.md, CHANGELOG, the two P6 parity allowlist entries removed, `parity-check --phase P6`.
+- [x] **P6-A Core** (`tools/firmware.rs`, `tools/ids.rs`, `tools/backup.rs`, `endpoints.rs`, `client.rs`): plan and act functions for the three tools, D2 to D6, against the mock device.
+- [x] **P6-B Server** (`server/`, `cli.rs`, `startup.rs`, `main.rs`, packaging): register the tools, D1, D7 and D8, audit, README, OPERATIONS.md, CHANGELOG, the two P6 parity allowlist entries removed, `parity-check --phase P6`.
 - [ ] **P6-C Live gate:** each tool refused without the flag, planned, confirmed and verified on opnsense-lab; a stale confirm refused; the revert proven by the fingerprint returning to its value before the change.
 
 ## P7 — Release
