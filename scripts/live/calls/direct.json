@@ -1,0 +1,299 @@
+[
+ {
+  "name": "baseline",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "baseline": "/fingerprint",
+   "fp": "/fingerprint"
+  }
+ },
+ {
+  "name": "update needs a target",
+  "tool": "upgrade_opnsense_firmware",
+  "arguments": {
+   "device": "opnsense-lab",
+   "action": "update",
+   "confirm": true
+  },
+  "expect": "error",
+  "error_contains": "expected_target"
+ },
+ {
+  "name": "an update that is not offered",
+  "tool": "upgrade_opnsense_firmware",
+  "arguments": {
+   "device": "opnsense-lab",
+   "action": "update",
+   "confirm": true,
+   "expected_target": "0.0.0"
+  },
+  "expect": "error",
+  "error_contains": "write refused"
+ },
+ {
+  "name": "IDS update with no ruleset enabled",
+  "tool": "update_opnsense_ids_rules",
+  "arguments": {
+   "device": "opnsense-lab",
+   "confirm": true
+  },
+  "expect": "error",
+  "error_contains": "no IDS ruleset is enabled"
+ },
+ {
+  "name": "the newest backup",
+  "tool": "list_opnsense_config_backups",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "before": "/rows/0/id"
+  }
+ },
+ {
+  "name": "revert to the live configuration",
+  "tool": "revert_opnsense_config_backup",
+  "arguments": {
+   "device": "opnsense-lab",
+   "backup": "$before"
+  },
+  "expect": "error",
+  "error_contains": "already the newest backup"
+ },
+ {
+  "name": "plan an alias",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "create",
+     "resource": "alias",
+     "body": {
+      "name": "p6_live_revert",
+      "type": "host",
+      "content": "192.0.2.66"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "apply it",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  }
+ },
+ {
+  "name": "it is live",
+  "tool": "list_opnsense_aliases",
+  "arguments": {
+   "device": "opnsense-lab",
+   "search_phrase": "p6_live_revert"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/total": "^1$"
+  }
+ },
+ {
+  "name": "plan the revert",
+  "tool": "revert_opnsense_config_backup",
+  "arguments": {
+   "device": "opnsense-lab",
+   "backup": "$before"
+  },
+  "expect": "ok",
+  "save": {
+   "newest": "/newest_backup"
+  },
+  "pointers": {
+   "/holds_api_key": "^True$"
+  }
+ },
+ {
+  "name": "a stale confirm",
+  "tool": "revert_opnsense_config_backup",
+  "arguments": {
+   "device": "opnsense-lab",
+   "backup": "$before",
+   "confirm": true,
+   "expected_newest_backup": "$before"
+  },
+  "expect": "error",
+  "error_contains": "plan again"
+ },
+ {
+  "name": "revert",
+  "tool": "revert_opnsense_config_backup",
+  "arguments": {
+   "device": "opnsense-lab",
+   "backup": "$before",
+   "confirm": true,
+   "expected_newest_backup": "$newest"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/status": "^reverted$"
+  }
+ },
+ {
+  "name": "back at the baseline",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/fingerprint": "$baseline"
+  }
+ },
+ {
+  "name": "the alias is gone",
+  "tool": "list_opnsense_aliases",
+  "arguments": {
+   "device": "opnsense-lab",
+   "search_phrase": "p6_live_revert"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/total": "^0$"
+  }
+ },
+ {
+  "name": "newest backup before the window",
+  "tool": "list_opnsense_config_backups",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "before": "/rows/0/id",
+   "older": "/rows/1/id"
+  }
+ },
+ {
+  "name": "plan a rule",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "create",
+     "resource": "rule",
+     "body": {
+      "action": "pass",
+      "interface": "lan",
+      "direction": "in",
+      "ipprotocol": "inet",
+      "protocol": "TCP",
+      "source_net": "any",
+      "destination_net": "192.0.2.0/24",
+      "destination_port": "8443",
+      "description": "p6_live_window",
+      "enabled": "0"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "open a window",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp",
+   "confirm_timeout_mins": 5
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied_pending_confirm$"
+  }
+ },
+ {
+  "name": "newest backup inside the window",
+  "tool": "list_opnsense_config_backups",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "newest": "/rows/0/id"
+  }
+ },
+ {
+  "name": "a revert inside the window",
+  "tool": "revert_opnsense_config_backup",
+  "arguments": {
+   "device": "opnsense-lab",
+   "backup": "$older",
+   "confirm": true,
+   "expected_newest_backup": "$newest"
+  },
+  "expect": "error",
+  "error_contains": "window"
+ },
+ {
+  "name": "cancel the window",
+  "tool": "cancel_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^reverted$"
+  }
+ },
+ {
+  "name": "back at the baseline again",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/fingerprint": "$baseline"
+  }
+ },
+ {
+  "name": "start a firmware check",
+  "tool": "upgrade_opnsense_firmware",
+  "arguments": {
+   "device": "opnsense-lab",
+   "action": "check",
+   "confirm": true
+  },
+  "expect": "ok",
+  "pointers": {
+   "/started": "^True$"
+  }
+ }
+]

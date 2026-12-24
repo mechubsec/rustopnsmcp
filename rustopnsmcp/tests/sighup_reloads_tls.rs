@@ -82,6 +82,8 @@ fn sighup_serves_the_renewed_certificate() {
             .arg(&inventory)
             .args(["--transport", "streamable-http", "--allow-no-auth"])
             .args(["--host", "127.0.0.1", "--port", &port.to_string()])
+            .arg("--device-lease-dir")
+            .arg(dir.path().join("leases"))
             .arg("--tls-cert")
             .arg(dir.path().join("cert.pem"))
             .arg("--tls-key")

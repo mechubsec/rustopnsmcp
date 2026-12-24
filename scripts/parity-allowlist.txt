@@ -93,6 +93,9 @@ file|only-opns|scripts/live/calls/window-cancel.json|never|rustopnsmcp live-veri
 file|only-opns|scripts/live/calls/window-confirm.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/calls/window-lapsed.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/calls/window-open.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/direct.json|never|rustopnsmcp live-verification tooling (P6, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/direct-after-check.json|never|rustopnsmcp live-verification tooling (P6, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/direct-flag-off.json|never|rustopnsmcp live-verification tooling (P6, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/emit-credential.sh|never|rustopnsmcp live-verification and fixture tooling (P3, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/lab-get.sh|never|rustopnsmcp live-verification and fixture tooling (P3, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/make-devices-json.py|never|rustopnsmcp live-verification and fixture tooling (P3, mecmcp#425); not a parity surface
