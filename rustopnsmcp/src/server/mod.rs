@@ -89,6 +89,9 @@ pub struct ServerOptions {
     /// The confirm window: `--commit-confirm-default-mins`, whether
     /// `--state-file` is set, and the timing.
     pub confirm: ConfirmOptions,
+    /// `--device-lease-dir`. `None` takes no cross-process lease; `main`
+    /// always sets it, so only embedders and tests leave it out.
+    pub device_leases: Option<Arc<mecmcp_device::FlockDeviceLock>>,
 }
 
 impl Default for ServerOptions {
@@ -99,6 +102,7 @@ impl Default for ServerOptions {
             direct_commit: mecmcp_audit::DirectCommitPolicy::new(false),
             feed_origins: rustopnsmcp_core::changeset::FeedOrigins::default(),
             confirm: ConfirmOptions::default(),
+            device_leases: None,
         }
     }
 }
@@ -1794,11 +1798,11 @@ impl OpnsenseServer {
                 error.message()
             ));
         }
-        let claimed = match self
+        let (claimed, _lease) = match self
             .claim_for_apply(&args.change_set_id, &args.device)
             .await
         {
-            Ok(record) => record,
+            Ok(claim) => claim,
             Err(refusal) => return tool_error(refusal),
         };
 

@@ -31,6 +31,18 @@ pub struct OpnsCli {
     #[arg(long = "state-file")]
     pub state_file: Option<PathBuf>,
 
+    /// Directory for the cross-process device leases (one lock file per
+    /// device). A confirmed direct commit and every change-set apply, confirm,
+    /// cancel of an open window and window revert hold a device's lease, so
+    /// two servers that share this directory cannot write to one device at
+    /// once. A held lease is refused, not waited out. Must be usable: startup
+    /// refuses otherwise.
+    #[arg(
+        long = "device-lease-dir",
+        default_value = "/var/lib/rustopnsmcp/device-leases"
+    )]
+    pub device_lease_dir: PathBuf,
+
     /// How long a change set stays usable, in seconds.
     ///
     /// Spelled `--approval-timeout-secs` on every mecmcp server, and it
@@ -292,6 +304,10 @@ mod tests {
         assert!(!cli.allow_direct_commit);
         assert_eq!(cli.commit_confirm_default_mins, 10);
         assert!(!cli.inventory_readonly);
+        assert_eq!(
+            cli.device_lease_dir,
+            std::path::PathBuf::from("/var/lib/rustopnsmcp/device-leases")
+        );
         assert!(cli.feed_origins.is_empty());
         assert!(!cli.web_approver.web_enabled_approver);
 

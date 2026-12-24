@@ -178,7 +178,10 @@ async fn main() -> Result<()> {
     let registry = Arc::new(DeviceRegistry::load(&cli.common.device_mapping)?);
     let feed_origins = rustopnsmcp_core::changeset::FeedOrigins::parse(&cli.feed_origins)
         .map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
+    let device_leases = rustopnsmcp::startup::device_leases(&cli.device_lease_dir)
+        .map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
     let options = rustopnsmcp::server::ServerOptions {
+        device_leases: Some(device_leases),
         feed_origins,
         web_enabled_approver: cli.web_approver.web_enabled_approver,
         inventory_readonly: cli.inventory_readonly,

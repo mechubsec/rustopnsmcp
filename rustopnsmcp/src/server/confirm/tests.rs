@@ -315,6 +315,7 @@ impl Rig {
                 retry: Duration::from_millis(100),
                 ..ConfirmOptions::default()
             },
+            device_leases: Some(crate::startup::device_leases(&dir.path().join("leases")).unwrap()),
             ..ServerOptions::default()
         };
         let server = OpnsenseServer::new(registry, options, coordinator).unwrap();
@@ -332,6 +333,16 @@ impl Rig {
             dir,
             registry_file,
         }
+    }
+
+    /// Another process's handle on the same lease directory.
+    fn other_holder(&self) -> mecmcp_device::FlockDeviceLock {
+        mecmcp_device::FlockDeviceLock::with_timing(
+            self.dir.path().join("leases"),
+            Duration::ZERO,
+            Duration::from_millis(10),
+        )
+        .unwrap()
     }
 
     /// Call a tool; returns `(is_error, first JSON value in the text or Null, text)`.
@@ -1276,4 +1287,102 @@ fn an_automatic_revert_is_audited_with_the_change_set_and_its_owner() {
         .expect("an audit record");
     assert!(record.contains(&change_set_id), "{record}");
     assert!(record.contains("change_set_owner"), "{record}");
+}
+
+// ---- the device lease ----------------------------------------------------------
+
+async fn held_by_another_server(rig: &Rig) -> mecmcp_device::DeviceLockGuard {
+    use mecmcp_device::DeviceLock as _;
+    rig.other_holder()
+        .acquire(DEVICE, "another server", "test")
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_lease_refuses_an_apply_and_nothing_is_written() {
+    let (rig, uuid) = rig_with_one_rule().await;
+    let planned = rig.plan(vec![rename(&uuid, "changed")]).await;
+    let held = held_by_another_server(&rig).await;
+
+    let (is_error, _, text) = rig.apply(&planned, Some(0)).await;
+    assert!(is_error && text.contains("lock held"), "{text}");
+    assert_eq!(rig.state_of(&planned.id).await, ChangeSetState::Approved);
+    assert_eq!(rig.device.writes(), 0);
+
+    drop(held);
+    let (is_error, _, text) = rig.apply(&planned, Some(0)).await;
+    assert!(!is_error, "{text}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_lease_delays_a_window_revert_and_does_not_cancel_it() {
+    let (rig, uuid) = rig_with_one_rule().await;
+    let planned = rig.plan(vec![rename(&uuid, "changed")]).await;
+    let (is_error, _, text) = rig.apply(&planned, Some(1)).await;
+    assert!(!is_error, "{text}");
+    let held = held_by_another_server(&rig).await;
+
+    // The window is one second; wait well past it and several retries.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(rig.state_of(&planned.id).await, ChangeSetState::Applying);
+    assert_eq!(rig.device.description_of(&uuid).as_deref(), Some("changed"));
+    assert!(rig.server.revert_failures().contains_key(&planned.id));
+
+    drop(held);
+    rig.wait_for_state(&planned.id, ChangeSetState::Failed)
+        .await;
+    assert_eq!(
+        rig.device.description_of(&uuid).as_deref(),
+        Some("original")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_lease_refuses_confirm_and_cancel_of_an_open_window_without_settling_it() {
+    let (rig, uuid) = rig_with_one_rule().await;
+    let planned = rig.plan(vec![rename(&uuid, "changed")]).await;
+    let (is_error, _, text) = rig.apply(&planned, Some(5)).await;
+    assert!(!is_error, "{text}");
+    let held = held_by_another_server(&rig).await;
+
+    let refused = rig
+        .server
+        .confirm_window(DEVICE, &planned.id, OWNER)
+        .await
+        .unwrap_err();
+    assert!(refused.contains("lock held"), "{refused}");
+    let cancelled = rig
+        .server
+        .cancel_window(DEVICE, &planned.id, OWNER)
+        .await
+        .unwrap();
+    assert!(cancelled.unwrap_err().contains("lock held"));
+    assert_eq!(rig.state_of(&planned.id).await, ChangeSetState::Applying);
+
+    drop(held);
+    rig.server
+        .confirm_window(DEVICE, &planned.id, OWNER)
+        .await
+        .unwrap();
+    assert_eq!(rig.state_of(&planned.id).await, ChangeSetState::Applied);
+}
+
+/// The lease is taken in the same process by the same operation that settles
+/// the window, so a confirm or a cancel right after an apply must not meet it.
+#[tokio::test(flavor = "multi_thread")]
+async fn this_process_does_not_collide_with_its_own_lease() {
+    let (rig, uuid) = rig_with_one_rule().await;
+    let first = rig.plan(vec![rename(&uuid, "changed")]).await;
+    rig.apply(&first, Some(5)).await;
+    let cancelled = rig.server.cancel_window(DEVICE, &first.id, OWNER).await;
+    assert!(cancelled.unwrap().is_ok());
+
+    let second = rig.plan(vec![rename(&uuid, "again")]).await;
+    rig.apply(&second, Some(5)).await;
+    rig.server
+        .confirm_window(DEVICE, &second.id, OWNER)
+        .await
+        .unwrap();
+    assert_eq!(rig.state_of(&second.id).await, ChangeSetState::Applied);
 }

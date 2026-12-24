@@ -14,6 +14,7 @@
 
 use super::{OpnsenseServer, unix_seconds_now};
 use mecmcp_changeset::{ChangeSetRecord, ChangeSetState};
+use mecmcp_device::{DeviceLock as _, DeviceLockGuard};
 use rustopnsmcp_core::changeset::{
     ControllerOps, Outcome, Preimage, ResourceKind, StagedMutation, mutations_of, preimage_of,
     rollback::rollback_remaining,
@@ -152,12 +153,14 @@ impl OpnsenseServer {
     ///
     /// # Errors
     ///
-    /// Returns the refusal, naming the blocking change set.
+    /// Returns the refusal, naming the blocking change set or the holder of
+    /// the device lease. The lease is taken under the guard, so this process
+    /// never collides with itself; the caller holds it for the whole apply.
     pub(super) async fn claim_for_apply(
         &self,
         change_set_id: &str,
         device: &str,
-    ) -> Result<ChangeSetRecord, String> {
+    ) -> Result<(ChangeSetRecord, Option<DeviceLockGuard>), String> {
         let _guard = self.device_guard(device).await?;
         let blocker = self
             .coordinator
@@ -183,13 +186,38 @@ impl OpnsenseServer {
                 ),
             });
         }
-        self.coordinator
+        let lease = self.take_lease(device, "apply_opnsense_change_set").await?;
+        let claimed = self
+            .coordinator
             .claim_change_set_for_apply(change_set_id, device, mecmcp_changeset::ApplyHandle::None)
             .await
-            .map_err(|error| format!("apply refused ({}): {}", error.field(), error.message()))
+            .map_err(|error| format!("apply refused ({}): {}", error.field(), error.message()))?;
+        Ok((claimed, lease))
     }
 
-    async fn device_guard(&self, device: &str) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
+    /// Take the device's cross-process lease for `operation`, or refuse.
+    ///
+    /// Call under the device guard: the guard keeps this process from
+    /// colliding with its own lease, so a refusal means another holder.
+    pub(super) async fn take_lease(
+        &self,
+        device: &str,
+        operation: &str,
+    ) -> Result<Option<DeviceLockGuard>, String> {
+        let Some(leases) = &self.options.device_leases else {
+            return Ok(None);
+        };
+        leases
+            .acquire(device, operation, operation)
+            .await
+            .map(Some)
+            .map_err(|error| format!("{operation} refused: {error}"))
+    }
+
+    pub(super) async fn device_guard(
+        &self,
+        device: &str,
+    ) -> Result<tokio::sync::OwnedMutexGuard<()>, String> {
         self.coordinator
             .device_guard(device, &tokio_util::sync::CancellationToken::new())
             .await
@@ -479,6 +507,15 @@ impl OpnsenseServer {
         let Some(window) = Window::of(&record) else {
             return true;
         };
+        // A held lease only delays the revert: the next pass tries again.
+        let _lease = match self.take_lease(device, "window_revert").await {
+            Ok(lease) => lease,
+            Err(refusal) => {
+                tracing::warn!(change_set_id, device, %refusal, "the revert waits for the device lease");
+                self.set_revert_failure(change_set_id, Some(refusal));
+                return false;
+            }
+        };
         let mut audit = super::audit::open_window_revert(change_set_id, device, &record.owner);
         match self.revert_locked(record, window, reverted).await {
             Ok(()) => {
@@ -541,6 +578,9 @@ impl OpnsenseServer {
                 window.confirm_deadline_unix
             ));
         }
+        let _lease = self
+            .take_lease(device, "confirm_opnsense_change_set")
+            .await?;
         let mut settled = record;
         settled.state = ChangeSetState::Applied;
         settled.task_id = None;
@@ -579,6 +619,10 @@ impl OpnsenseServer {
                 "cancel refused: only the change set's owner or approver may cancel".to_owned(),
             ));
         }
+        let lease = match self.take_lease(device, "cancel_opnsense_change_set").await {
+            Ok(lease) => lease,
+            Err(refusal) => return Some(Err(refusal)),
+        };
         // A half-done cancel that is not on record could be confirmed after a
         // restart, so nothing is written before this succeeds.
         if let Err(failure) = self.record_reverting(&mut record, &window).await {
@@ -589,6 +633,7 @@ impl OpnsenseServer {
         }
         let mut reverted = BTreeSet::new();
         let result = self.revert_locked(record, window, &mut reverted).await;
+        drop(lease);
         drop(guard);
         Some(match result {
             Ok(()) => Ok(serde_json::json!({
@@ -711,4 +756,4 @@ impl OpnsenseServer {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -15,6 +15,33 @@ pub fn validate_commit_confirm_default_mins(mins: u32) -> Result<u32, String> {
     })
 }
 
+/// Open the device-lease directory for `--device-lease-dir`.
+///
+/// A held lease is refused at once rather than waited out, so the lock waits
+/// for nothing.
+///
+/// # Errors
+///
+/// Returns a message naming the flag and the directory when it cannot be
+/// created or used, or is a symlink.
+pub fn device_leases(
+    dir: &std::path::Path,
+) -> Result<std::sync::Arc<mecmcp_device::FlockDeviceLock>, String> {
+    mecmcp_device::FlockDeviceLock::with_timing(
+        dir,
+        std::time::Duration::ZERO,
+        std::time::Duration::from_millis(100),
+    )
+    .map(std::sync::Arc::new)
+    .map_err(|error| {
+        format!(
+            "--device-lease-dir {} is not usable ({error}); create it owner-only (0700) for \
+             the service user, or point the flag at a directory that is",
+            dir.display()
+        )
+    })
+}
+
 /// Create `path` holding 32 random bytes when nothing exists there.
 ///
 /// An existing file is never rewritten, since rotating a good key would break
@@ -237,6 +264,16 @@ mod tests {
             ]))
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_usable_lease_directory_opens_and_an_unusable_one_names_the_flag() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(device_leases(&dir.path().join("leases")).is_ok());
+        let file = dir.path().join("a-file");
+        std::fs::write(&file, "").unwrap();
+        let refusal = device_leases(&file.join("leases")).unwrap_err();
+        assert!(refusal.contains("--device-lease-dir"), "{refusal}");
     }
 
     #[test]
