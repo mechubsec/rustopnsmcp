@@ -10475,7 +10475,7 @@ and is retried. Those rest on the mock tests.
 - [x] P6.4 `revert_opnsense_config_backup`: config.xml backup revert, behind the same policy.
 - [x] P6.5 `update_opnsense_ids_rules`: Suricata rule update, behind the same policy.
 - [x] P6.6 Add the three names to `TOOL_NAMES` and `WRITE_TOOLS`; `audit_coverage` and `parity-check --phase P6` green. Tests that each tool without the flag produces a `Denied { reason: "direct_commit_disabled" }` audit record.
-- [ ] P6.7 Gate evidence: each tool refused without the flag and working with it on opnsense-lab (the firmware upgrade against the `baseline-seeded` snapshot, reset afterwards).
+- [x] P6.7 Gate evidence: each tool refused without the flag and working with it on opnsense-lab (the firmware upgrade against the `baseline-seeded` snapshot, reset afterwards).
 
 ### P6 — Detailed plan
 
@@ -10512,11 +10512,19 @@ and is retried. Those rest on the mock tests.
 | Change-set flows with leases on: windows opened, lapsed, confirmed, cancelled; alias | `test-labmode-opns` | 5, 4, 10, 6 and 18 calls |
 | Every read | `test-labmode-opns` | 40 of 40 |
 
-**P6.7 stays open.** Firmware `update`, `upgrade` and `reboot` were not run: they
-restart opnsense-lab, which the lab rules leave to the maintainer. An IDS update that
-starts was not run either, since the lab has no ruleset enabled. Both rest on the mock
-tests. The rigs share no lease directory, so two servers contending for one lease were
-only tested in-process.
+**Firmware, live on 2026-12-23 with the maintainer's approval (the 1.0.0 build from `main`):**
+
+- `check`, then `update` from 26.7.5 to 26.7.11p3: a made-up target was refused, a second
+  update was refused while the job ran, and the job rebooted the device by itself.
+- `reboot`, twice. An apply was refused right after the call, while the device still
+  answered `ready`, and again when it had just come back. It went through 66 seconds later.
+- Every suite was then run on 26.7.11p3: 221 of 221 calls (`direct` 22, `alias` 18, `rule`
+  12, `kinds` 98, `partial` 6, windows 25, `reads` 40).
+- The lab was rolled back to `baseline-seeded` and re-tagged. That removed os-frr.
+
+**Not run live:** a major `upgrade`, since none was offered, and an IDS update that starts,
+since the lab has no ruleset enabled. Both rest on the mock tests. The rigs share no lease
+directory, so two servers contending for one lease were only tested in-process.
 
 **Security review:** no critical or high. The conditions of the sign-off (a revert runs the
 plan's checks, keeps the server's own access, is read back, and needs consent for a web
@@ -10551,7 +10559,7 @@ interface change) are met and tested.
 - [x] **P7-A Review, first part.** Every read tool, authorization, change-set safety. One medium leak found and fixed (#98); no open High or Critical.
 - [x] **P7-B Review, second part.** Direct commits and leases, signed off once the fixes in #99 were in.
 - [x] **P7-C Release PR:** version 1.0.0, CHANGELOG, README and guide wording, allowlist entry; `parity-check --phase P7`, the pin check, the package built and smoke-tested locally.
-- [ ] **P7-D Prerequisites (maintainer):** the Docker Hub repository `mechub/rustopnsmcp`; the board's approval of the v1.0.0 tag.
+- [ ] **P7-D Prerequisites (maintainer):** the board's approval of the v1.0.0 tag (given 2026-12-23, once the repository exists); the Docker Hub repository `mechub/rustopnsmcp`.
 - [ ] **P7-E Tag and publish:** signed tag, image workflow, GitHub release, tarball workflow; verify per D4. After the first push the maintainer makes the GHCR package public.
 - [ ] **P7-F Test pair:** install the tarball on both rigs; on each, `opnsmcp_status`, `get_device_list`, `gather_device_facts`, and one alias change set applied and rolled back; on the two-person rig the approval comes from a second principal.
 - [ ] **P7-G Production:** after the board's approval, create `prod-opnsmcp`, record its address in the IPAM registry, snapshot it before first start, and deploy in lab mode.
