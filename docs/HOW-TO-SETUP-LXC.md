@@ -206,6 +206,7 @@ What to change for your site:
 - `--tls-cert` and `--tls-key`: leave them for HTTPS. Without them a
   non-loopback bind also needs `--allow-insecure-bind`, which sends the bearer
   token in clear text; do not do that on a network you do not control.
+  After renewing the pair, send the service a SIGHUP; no restart is needed.
 
 **The empty `ExecStart=` line is required.** A drop-in can only add to
 `ExecStart`, and a service of this type may have only one, so systemd would

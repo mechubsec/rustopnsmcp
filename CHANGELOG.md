@@ -7,6 +7,16 @@ has been released yet, so everything is under Unreleased.
 
 ## [Unreleased]
 
+### Added
+
+- SIGHUP reloads the listener's TLS certificate and key, so a renewal no longer needs a
+  restart (mechubsec/mecmcp#697). New handshakes get the new pair and open connections
+  stay up. If the new pair is unusable the old one keeps serving and an error is logged.
+
+### Changed
+
+- Dependency: mecmcp v0.40.0 -> v0.41.0.
+
 ### Documentation
 
 - README: `Install with your agent` prompt and `guides/agent-install.md` (verified, user-approved install steps for an AI agent).
