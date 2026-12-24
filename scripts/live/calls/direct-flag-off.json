@@ -77,7 +77,7 @@
   "expect": "ok",
   "pointers": {
    "/newest_backup": "$newest",
-   "/holds_api_key": "^True$"
+   "/server_keeps_access": "^True$"
   }
  },
  {

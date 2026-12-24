@@ -497,6 +497,10 @@ async fn the_plan_diffs_from_the_newest_and_makes_no_post() {
     assert!(!plan.to_string().contains("MARK"), "{plan}");
     assert!(!plan.to_string().contains(OWN_KEY), "{plan}");
     assert!(writes(&device).is_empty());
+    // The shared redactor masks field names that look like a secret's.
+    let mut shown = plan.clone();
+    mecmcp_redact::redact_json_value(&mut shown);
+    assert_eq!(shown["server_keeps_access"], true);
 }
 
 #[tokio::test]

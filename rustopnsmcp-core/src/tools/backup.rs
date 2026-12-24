@@ -563,7 +563,7 @@ pub async fn plan_config_revert(
     Ok(serde_json::json!({
         "backup": args.backup,
         "newest_backup": newest,
-        "holds_api_key": true,
+        "server_keeps_access": true,
         "diff": diff,
         "scope": REVERT_SCOPE,
     }))

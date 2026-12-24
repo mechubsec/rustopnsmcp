@@ -127,7 +127,7 @@
    "newest": "/newest_backup"
   },
   "pointers": {
-   "/holds_api_key": "^True$"
+   "/server_keeps_access": "^True$"
   }
  },
  {
