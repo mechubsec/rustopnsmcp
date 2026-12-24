@@ -62,6 +62,9 @@ not present are not listed as controls. Report a vulnerability as
   edge so it can reach only the management interfaces of the firewalls it
   manages, and only from the clients that should call it.
 - **A token is bearer authority.** Anyone holding the secret has its scope. Mint
-  narrow tokens, rotate them (`token rotate`), and revoke them (`token revoke`).
+  narrow tokens, rotate them (`token rotate`), and revoke them (`token revoke`,
+  which takes effect at the next successful reload).
+- **`reload_devices` acts on the whole inventory.** It takes no device, so a
+  token's device scope does not narrow it. It only re-reads the file on disk.
 - **`--tools '*'` and `--devices '*'` are the widest scopes you can mint.** Name
   what is needed instead.

@@ -17,6 +17,12 @@ has been released yet, so everything is under Unreleased.
 
 - Dependency: mecmcp v0.40.0 -> v0.41.0.
 
+### Security
+
+- Config backups and their diffs redact the firmware subscription key and the PPP SIM PIN.
+- `list_opnsense_interfaces` no longer returns the raw `config` and `carp` nodes, and
+  `get_opnsense_firmware_status` drops `product_license`.
+
 ### Documentation
 
 - README: `Install with your agent` prompt and `guides/agent-install.md` (verified, user-approved install steps for an AI agent).

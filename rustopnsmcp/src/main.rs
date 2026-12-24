@@ -284,7 +284,7 @@ fn perform_sighup_reload(
                 tracing::info!(target: "audit", tokens = count, "token store reloaded");
             }
             Err(error) => {
-                tracing::warn!(target: "audit", %error, "token store reload failed; retaining previous snapshot");
+                tracing::error!(target: "audit", %error, "token store reload failed; retaining previous snapshot, so a revoked token still works");
             }
         }
     }
