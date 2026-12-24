@@ -19,40 +19,42 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-const DEVICE: &str = "fw-1";
-const OWNER: &str = "unknown"; // the principal of a call with no token (stdio)
+pub(crate) const DEVICE: &str = "fw-1";
+pub(crate) const OWNER: &str = "unknown"; // the principal of a call with no token (stdio)
 
 // ---- the mock device ------------------------------------------------------
 
 #[derive(Default)]
-struct DeviceState {
-    rules: Mutex<std::collections::BTreeMap<String, Value>>,
-    next_uuid: AtomicUsize,
+pub(crate) struct DeviceState {
+    pub(crate) rules: Mutex<std::collections::BTreeMap<String, Value>>,
+    pub(crate) next_uuid: AtomicUsize,
     /// Every request answers 503: the device cannot be reached.
-    down: AtomicBool,
+    pub(crate) down: AtomicBool,
     /// The next filter `apply` reports failure, once.
-    fail_next_apply: AtomicBool,
+    pub(crate) fail_next_apply: AtomicBool,
     /// The next `addRule` lands, but its answer is lost, once.
-    lose_next_add_answer: AtomicBool,
+    pub(crate) lose_next_add_answer: AtomicBool,
     /// `setRule` takes this long to answer, in milliseconds.
-    set_rule_delay_ms: AtomicUsize,
+    pub(crate) set_rule_delay_ms: AtomicUsize,
+    /// Replies by path, for endpoints the filter-rule mock does not speak.
+    pub(crate) canned: Mutex<std::collections::HashMap<String, Value>>,
     /// `(method, path)` of every request.
-    seen: Mutex<Vec<(String, String)>>,
+    pub(crate) seen: Mutex<Vec<(String, String)>>,
 }
 
 impl DeviceState {
-    fn uuid(&self) -> String {
+    pub(crate) fn uuid(&self) -> String {
         let number = self.next_uuid.fetch_add(1, Ordering::SeqCst) + 1;
         format!("00000000-0000-4000-8000-{number:012}")
     }
 
-    fn add_rule(&self, fields: Value) -> String {
+    pub(crate) fn add_rule(&self, fields: Value) -> String {
         let uuid = self.uuid();
         self.rules.lock().unwrap().insert(uuid.clone(), fields);
         uuid
     }
 
-    fn descriptions(&self) -> Vec<String> {
+    pub(crate) fn descriptions(&self) -> Vec<String> {
         let mut found: Vec<String> = self
             .rules
             .lock()
@@ -64,7 +66,7 @@ impl DeviceState {
         found
     }
 
-    fn description_of(&self, uuid: &str) -> Option<String> {
+    pub(crate) fn description_of(&self, uuid: &str) -> Option<String> {
         self.rules
             .lock()
             .unwrap()
@@ -72,7 +74,11 @@ impl DeviceState {
             .map(|rule| rule["description"].as_str().unwrap().to_owned())
     }
 
-    fn requests_to(&self, suffix: &str) -> usize {
+    pub(crate) fn can(&self, path: &str, reply: Value) {
+        self.canned.lock().unwrap().insert(path.to_owned(), reply);
+    }
+
+    pub(crate) fn requests_to(&self, suffix: &str) -> usize {
         self.seen
             .lock()
             .unwrap()
@@ -81,16 +87,19 @@ impl DeviceState {
             .count()
     }
 
-    fn writes(&self) -> usize {
+    pub(crate) fn writes(&self) -> usize {
         ["/setRule/", "/addRule", "/delRule/"]
             .iter()
             .map(|path| self.requests_to(path))
             .sum()
     }
 
-    fn answer(&self, path: &str, body: &Value) -> (u16, Value) {
+    pub(crate) fn answer(&self, path: &str, body: &Value) -> (u16, Value) {
         if self.down.load(Ordering::SeqCst) {
             return (503, json!({"errorMessage": "down"}));
+        }
+        if let Some(reply) = self.canned.lock().unwrap().get(path) {
+            return (200, reply.clone());
         }
         let rules = || self.rules.lock().unwrap();
         match path {
@@ -163,7 +172,7 @@ impl DeviceState {
 }
 
 /// Start the mock; returns its state, the TLS port and the CA certificate.
-async fn start_mock() -> (Arc<DeviceState>, u16, String) {
+pub(crate) async fn start_mock() -> (Arc<DeviceState>, u16, String) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -213,13 +222,17 @@ async fn start_mock() -> (Arc<DeviceState>, u16, String) {
                 let method = words.next().unwrap_or_default().to_owned();
                 let path = words.next().unwrap_or_default().to_owned();
                 state.seen.lock().unwrap().push((method, path.clone()));
-                if path.contains("/setRule/") {
+                if path.contains("/setRule/") || path.contains("/firmware/") {
                     let delay = state.set_rule_delay_ms.load(Ordering::SeqCst) as u64;
                     tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                 }
                 let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
                 let (status, reply) = state.answer(&path, &body);
-                let text = reply.to_string();
+                // A string reply is a raw body, such as a config.xml download.
+                let text = match &reply {
+                    Value::String(raw) => raw.clone(),
+                    other => other.to_string(),
+                };
                 let response = format!(
                     "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
                     text.len()
@@ -234,29 +247,35 @@ async fn start_mock() -> (Arc<DeviceState>, u16, String) {
 
 // ---- the rig ---------------------------------------------------------------
 
-fn write_private(path: &Path, contents: &str) {
+pub(crate) fn write_private(path: &Path, contents: &str) {
     std::fs::write(path, contents).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
 
-struct Rig {
-    server: OpnsenseServer,
-    client: rmcp::service::RunningService<rmcp::RoleClient, ()>,
-    device: Arc<DeviceState>,
-    dir: tempfile::TempDir,
-    registry_file: PathBuf,
+pub(crate) struct Rig {
+    pub(crate) server: OpnsenseServer,
+    pub(crate) client: rmcp::service::RunningService<rmcp::RoleClient, ()>,
+    pub(crate) device: Arc<DeviceState>,
+    pub(crate) dir: tempfile::TempDir,
+    pub(crate) registry_file: PathBuf,
+    /// Whether the server runs with `--allow-direct-commit`.
+    pub(crate) allow_direct_commit: bool,
 }
 
 impl Rig {
     /// A new server on the same device and state file, as after a restart.
     /// The old server must be dropped first so the state file is free.
-    fn restart(self, state_file_configured: bool) -> impl std::future::Future<Output = Rig> {
+    pub(crate) fn restart(
+        self,
+        state_file_configured: bool,
+    ) -> impl std::future::Future<Output = Rig> {
         let Rig {
             device,
             dir,
             registry_file,
             server,
             client,
+            allow_direct_commit,
         } = self;
         async move {
             client.cancel().await.unwrap();
@@ -267,11 +286,23 @@ impl Rig {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
             drop(coordinator);
-            Rig::build(device, dir, registry_file, state_file_configured).await
+            Rig::build(
+                device,
+                dir,
+                registry_file,
+                state_file_configured,
+                allow_direct_commit,
+            )
+            .await
         }
     }
 
-    async fn new(state_file_configured: bool) -> Rig {
+    pub(crate) async fn new(state_file_configured: bool) -> Rig {
+        Rig::new_with(state_file_configured, false).await
+    }
+
+    /// A rig whose server runs with `--allow-direct-commit` as given.
+    pub(crate) async fn new_with(state_file_configured: bool, allow_direct_commit: bool) -> Rig {
         let (device, port, ca_pem) = start_mock().await;
         let dir = tempfile::tempdir().unwrap();
         let (ca, key, secret) = (
@@ -291,14 +322,22 @@ impl Rig {
                 "api_key_file": key, "api_secret_file": secret, "ca_pem_path": ca } } })
             .to_string(),
         );
-        Rig::build(device, dir, registry_file, state_file_configured).await
+        Rig::build(
+            device,
+            dir,
+            registry_file,
+            state_file_configured,
+            allow_direct_commit,
+        )
+        .await
     }
 
-    async fn build(
+    pub(crate) async fn build(
         device: Arc<DeviceState>,
         dir: tempfile::TempDir,
         registry_file: PathBuf,
         state_file_configured: bool,
+        allow_direct_commit: bool,
     ) -> Rig {
         let registry = Arc::new(DeviceRegistry::load(&registry_file).unwrap());
         let state_file = dir.path().join("state.json");
@@ -315,6 +354,7 @@ impl Rig {
                 retry: Duration::from_millis(100),
                 ..ConfirmOptions::default()
             },
+            direct_commit: mecmcp_audit::DirectCommitPolicy::new(allow_direct_commit),
             device_leases: Some(crate::startup::device_leases(&dir.path().join("leases")).unwrap()),
             ..ServerOptions::default()
         };
@@ -332,11 +372,12 @@ impl Rig {
             device,
             dir,
             registry_file,
+            allow_direct_commit,
         }
     }
 
     /// Another process's handle on the same lease directory.
-    fn other_holder(&self) -> mecmcp_device::FlockDeviceLock {
+    pub(crate) fn other_holder(&self) -> mecmcp_device::FlockDeviceLock {
         mecmcp_device::FlockDeviceLock::with_timing(
             self.dir.path().join("leases"),
             Duration::ZERO,
@@ -346,7 +387,7 @@ impl Rig {
     }
 
     /// Call a tool; returns `(is_error, first JSON value in the text or Null, text)`.
-    async fn call(&self, tool: &'static str, arguments: Value) -> (bool, Value, String) {
+    pub(crate) async fn call(&self, tool: &'static str, arguments: Value) -> (bool, Value, String) {
         let Value::Object(arguments) = arguments else {
             panic!("arguments must be an object");
         };
@@ -373,12 +414,12 @@ impl Rig {
     }
 
     /// Plan, approve (lab-mode waiver) and return a change set over `mutations`.
-    async fn plan(&self, mutations: Vec<StagedMutation>) -> Planned {
+    pub(crate) async fn plan(&self, mutations: Vec<StagedMutation>) -> Planned {
         self.plan_as(OWNER, mutations).await
     }
 
     /// [`Self::plan`] for another owner: one pending change set each.
-    async fn plan_as(&self, owner: &str, mutations: Vec<StagedMutation>) -> Planned {
+    pub(crate) async fn plan_as(&self, owner: &str, mutations: Vec<StagedMutation>) -> Planned {
         let client = self.server.client_for(DEVICE).unwrap();
         let preimage = Preimage::capture(&client, &mutations).await.unwrap();
         let actions = actions_for(&mutations, &preimage);
@@ -435,7 +476,7 @@ impl Rig {
         }
     }
 
-    async fn apply(
+    pub(crate) async fn apply(
         &self,
         planned: &Planned,
         confirm_timeout_mins: Option<u32>,
@@ -452,7 +493,7 @@ impl Rig {
         self.call("apply_opnsense_change_set", arguments).await
     }
 
-    async fn state_of(&self, id: &str) -> ChangeSetState {
+    pub(crate) async fn state_of(&self, id: &str) -> ChangeSetState {
         self.server
             .coordinator
             .change_set(id, DEVICE)
@@ -461,7 +502,7 @@ impl Rig {
             .state
     }
 
-    async fn wait_for_state(&self, id: &str, wanted: ChangeSetState) {
+    pub(crate) async fn wait_for_state(&self, id: &str, wanted: ChangeSetState) {
         for _ in 0..200 {
             if self.state_of(id).await == wanted {
                 return;
@@ -475,17 +516,17 @@ impl Rig {
     }
 }
 
-struct Planned {
-    id: String,
-    digest: String,
-    fingerprint: String,
+pub(crate) struct Planned {
+    pub(crate) id: String,
+    pub(crate) digest: String,
+    pub(crate) fingerprint: String,
 }
 
-fn rule(description: &str) -> Value {
+pub(crate) fn rule(description: &str) -> Value {
     json!({"description": description, "action": "pass", "interface": "lan"})
 }
 
-fn rename(uuid: &str, description: &str) -> StagedMutation {
+pub(crate) fn rename(uuid: &str, description: &str) -> StagedMutation {
     StagedMutation::update(
         ResourceKind::Rule,
         uuid,
@@ -493,7 +534,7 @@ fn rename(uuid: &str, description: &str) -> StagedMutation {
     )
 }
 
-async fn rig_with_one_rule() -> (Rig, String) {
+pub(crate) async fn rig_with_one_rule() -> (Rig, String) {
     let rig = Rig::new(true).await;
     let uuid = rig.device.add_rule(rule("original"));
     (rig, uuid)

@@ -216,3 +216,6 @@ impl OpnsenseServer {
         .await
     }
 }
+
+#[cfg(test)]
+mod tests;
