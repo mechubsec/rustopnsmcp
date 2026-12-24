@@ -1,0 +1,106 @@
+[
+ {
+  "name": "newest backup",
+  "tool": "list_opnsense_config_backups",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "newest": "/rows/0/id",
+   "older": "/rows/1/id"
+  }
+ },
+ {
+  "name": "firmware plan needs no flag",
+  "tool": "upgrade_opnsense_firmware",
+  "arguments": {
+   "device": "opnsense-lab",
+   "action": "check"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/action_allowed": "^True$"
+  }
+ },
+ {
+  "name": "firmware check refused",
+  "tool": "upgrade_opnsense_firmware",
+  "arguments": {
+   "device": "opnsense-lab",
+   "action": "check",
+   "confirm": true
+  },
+  "expect": "error",
+  "error_contains": "direct-commit tools are disabled on this server"
+ },
+ {
+  "name": "reboot refused",
+  "tool": "upgrade_opnsense_firmware",
+  "arguments": {
+   "device": "opnsense-lab",
+   "action": "reboot",
+   "confirm": true
+  },
+  "expect": "error",
+  "error_contains": "direct-commit tools are disabled on this server"
+ },
+ {
+  "name": "IDS plan needs no flag",
+  "tool": "update_opnsense_ids_rules",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "keys": [
+   "ids_enabled",
+   "update_allowed"
+  ]
+ },
+ {
+  "name": "IDS update refused",
+  "tool": "update_opnsense_ids_rules",
+  "arguments": {
+   "device": "opnsense-lab",
+   "confirm": true
+  },
+  "expect": "error",
+  "error_contains": "direct-commit tools are disabled on this server"
+ },
+ {
+  "name": "revert plan needs no flag",
+  "tool": "revert_opnsense_config_backup",
+  "arguments": {
+   "device": "opnsense-lab",
+   "backup": "$older"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/newest_backup": "$newest",
+   "/server_keeps_access": "^True$"
+  }
+ },
+ {
+  "name": "revert refused",
+  "tool": "revert_opnsense_config_backup",
+  "arguments": {
+   "device": "opnsense-lab",
+   "backup": "$older",
+   "confirm": true,
+   "expected_newest_backup": "$newest"
+  },
+  "expect": "error",
+  "error_contains": "direct-commit tools are disabled on this server"
+ },
+ {
+  "name": "nothing was saved",
+  "tool": "list_opnsense_config_backups",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/rows/0/id": "$newest"
+  }
+ }
+]

@@ -33,6 +33,8 @@ pub struct OpnsenseClient {
     endpoint: String,
     http: std::sync::Arc<HttpClient>,
     basic_auth: OutboundSecret,
+    /// This client's own API key id, kept only to recognise it in a backup.
+    api_key: OutboundSecret,
     /// Whether the device last accepted this client's API key. Clones share it.
     auth: AuthFailureTracker,
 }
@@ -77,6 +79,7 @@ impl OpnsenseClient {
             endpoint: device.endpoint,
             http: std::sync::Arc::new(http),
             basic_auth,
+            api_key,
             auth: AuthFailureTracker::new(),
         })
     }
@@ -175,6 +178,64 @@ impl OpnsenseClient {
 
         serde_json::from_slice(response.body())
             .map_err(|error| OpnsenseError::Malformed(error.to_string()))
+    }
+
+    /// Issue one POST for a direct write, never retried.
+    ///
+    /// A failure after the request left, or an answer that is not JSON, says
+    /// nothing about whether the device acted, so both become
+    /// [`OpnsenseError::OutcomeUnknown`]. `what` names the write in that error.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::post`], with the indeterminate cases as above.
+    pub async fn post_once(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+        what: &str,
+    ) -> Result<serde_json::Value, OpnsenseError> {
+        self.post(path, body).await.map_err(|error| {
+            // An upstream body is device text: name the status only.
+            if let OpnsenseError::Upstream { status, .. } = &error
+                && error.is_indeterminate()
+            {
+                return OpnsenseError::OutcomeUnknown(format!(
+                    "{what}: the device returned HTTP {status}"
+                ));
+            }
+            if error.is_indeterminate() || matches!(error, OpnsenseError::Malformed(_)) {
+                return OpnsenseError::OutcomeUnknown(format!("{what}: {error}"));
+            }
+            error
+        })
+    }
+
+    /// Whether a config.xml body lists this client's own API key.
+    ///
+    /// Compares a whole entry's key part, so a key that is a prefix or a
+    /// substring of another does not match. Reads both the text form
+    /// (`<key>|<hash>` lines) and the older `<item><key>` form. The key is
+    /// never returned or logged.
+    #[must_use]
+    pub fn holds_own_api_key(&self, config_xml: &str) -> bool {
+        let own = self.api_key.expose();
+        !own.is_empty() && listed_api_keys(config_xml).any(|listed| listed == own)
+    }
+
+    /// Whether restoring `target` keeps this client's access as `live` gives
+    /// it, and what else differs (see [`crate::access::compare_own_access`]).
+    /// The key is never returned or logged.
+    ///
+    /// # Errors
+    /// [`OpnsenseError::WriteRefused`] with a reason that names no key or text.
+    pub fn own_access_after(
+        &self,
+        live: &str,
+        target: &str,
+    ) -> Result<crate::access::AccessSummary, OpnsenseError> {
+        crate::access::compare_own_access(self.api_key.expose(), live, target)
+            .map_err(|reason| OpnsenseError::WriteRefused(reason.to_owned()))
     }
 
     fn upstream_error(status: u16, body: &[u8]) -> OpnsenseError {
@@ -374,6 +435,51 @@ impl OpnsenseClient {
             crate::error::sanitize_detail(&detail)
         )))
     }
+}
+
+/// The key ids inside every `apikeys` element of a config.xml body.
+pub(crate) fn listed_api_keys(config_xml: &str) -> impl Iterator<Item = &str> {
+    const OPEN: &str = "<apikeys";
+    const CLOSE: &str = "</apikeys>";
+    let mut rest = config_xml;
+    let mut keys: Vec<&str> = Vec::new();
+    while let Some(start) = rest.find(OPEN) {
+        let after = &rest[start + OPEN.len()..];
+        let Some(tag_end) = after.find('>') else {
+            break;
+        };
+        let tag = &after[..tag_end];
+        rest = &after[tag_end + 1..];
+        let is_this_tag = tag.is_empty() || tag.starts_with(char::is_whitespace);
+        if !is_this_tag || tag.ends_with('/') {
+            continue;
+        }
+        let Some(close) = rest.find(CLOSE) else { break };
+        let inner = &rest[..close];
+        rest = &rest[close + CLOSE.len()..];
+        // Text form: `<key>|<hash>`, one entry per line.
+        for line in inner
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.contains('<'))
+        {
+            let mut parts = line.split('|');
+            if let (Some(key), Some(_), None) = (parts.next(), parts.next(), parts.next()) {
+                keys.push(key);
+            }
+        }
+        // Older form: `<item><key>…</key><secret>…</secret></item>`.
+        let mut items = inner;
+        while let Some(key_start) = items.find("<key>") {
+            let value = &items[key_start + "<key>".len()..];
+            let Some(key_end) = value.find("</key>") else {
+                break;
+            };
+            keys.push(value[..key_end].trim());
+            items = &value[key_end..];
+        }
+    }
+    keys.into_iter()
 }
 
 /// Interpret a raw `getItem`/`getRule` response into the pre-image shape.

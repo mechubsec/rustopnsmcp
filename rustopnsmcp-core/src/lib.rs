@@ -5,6 +5,7 @@
 //! lifecycle, the same way `rustunifimcp` and `rustpanosmcp` gate theirs.
 //! Firewall rules follow in a later phase.
 
+pub mod access;
 pub mod changeset;
 pub mod client;
 pub mod endpoints;

@@ -17,7 +17,6 @@ flag|only-junos|--skills-dir|never|serves the Junos skill library over MCP; ther
 flag|only-junos|--allow-password-auth-add|never|SSH password auth for add_device; OPNsense is reached only through its REST API with key and secret
 flag|only-junos|--allow-plane-owned-writes|never|Mist/Security Director plane ownership of Junos devices; OPNsense has no management plane in v1.0 scope
 flag|only-junos|--cleanup-timeout-secs|never|Junos file-transfer staging cleanup; no file transfer on OPNsense
-flag|only-junos|--device-lease-dir|P6|mecmcp-device leases arrive with firmware upgrade in P6
 flag|only-junos|--known-hosts-file|never|SSH host-key pinning; OPNsense uses TLS with ca_pem_path
 flag|only-junos|--ssh-accept-new-host-keys|never|SSH only
 flag|only-junos|--ssh-insecure-accept-any-host-key|never|SSH only
@@ -72,7 +71,6 @@ file|only-opns|packaging/tests/package-refusals.sh|never|proves the installer re
 file|only-opns|scripts/check-docs.sh|never|the documentation gate (Task 31)
 
 # --- unit file paths (directory base normalised to SVC) ---
-unit-path|only-junos|--device-lease-dir /var/lib/SVC/device-leases|P6|device leases land in P6
 unit-path|only-opns|--state-file /var/lib/SVC/changeset-state.json|never|spec §3.2 and FILESYSTEM-LAYOUT put change-set state in /var/lib; rustjunosmcp's stock unit passes no --state-file
 unit-path|only-opns|--audit-hmac-key-file /etc/SVC/audit-hmac.key|never|FILESYSTEM-LAYOUT puts the key in /etc/<svc>; counterpart of the only-junos entry for /var/lib/SVC/audit-hmac.key
 unit-path|only-junos|--audit-hmac-key-file /var/lib/SVC/audit-hmac.key|never|rustjunosmcp keeps the key in /var/lib; spec §3.2 and FILESYSTEM-LAYOUT put it in /etc/<svc>
@@ -95,6 +93,9 @@ file|only-opns|scripts/live/calls/window-cancel.json|never|rustopnsmcp live-veri
 file|only-opns|scripts/live/calls/window-confirm.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/calls/window-lapsed.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/calls/window-open.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/direct.json|never|rustopnsmcp live-verification tooling (P6, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/direct-after-check.json|never|rustopnsmcp live-verification tooling (P6, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/direct-flag-off.json|never|rustopnsmcp live-verification tooling (P6, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/emit-credential.sh|never|rustopnsmcp live-verification and fixture tooling (P3, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/lab-get.sh|never|rustopnsmcp live-verification and fixture tooling (P3, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/make-devices-json.py|never|rustopnsmcp live-verification and fixture tooling (P3, mecmcp#425); not a parity surface

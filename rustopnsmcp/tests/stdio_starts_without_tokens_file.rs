@@ -105,6 +105,12 @@ fn stdio_starts_when_tokens_file_flag_points_to_a_missing_path() {
             "stdio",
             "--tokens-file",
             missing_tokens_path.to_str().expect("tokens path is UTF-8"),
+            "--device-lease-dir",
+            directory
+                .path()
+                .join("leases")
+                .to_str()
+                .expect("lease path is UTF-8"),
         ])
         .env("OPNS_STDIO_TEST_KEY", "not-a-live-key")
         .env("OPNS_STDIO_TEST_SECRET", "not-a-live-secret")

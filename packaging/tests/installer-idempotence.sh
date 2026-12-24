@@ -74,7 +74,7 @@ printf 'SENTINEL-STATE\n'  >"$target/var/lib/rustopnsmcp/changeset-state.json"
 printf 'SENTINEL-KEY\n'    >"$target/etc/rustopnsmcp/audit-hmac.key"
 printf '{"version":1,"devices":{"x":{}}}\n' >"$target/etc/rustopnsmcp/devices.json"
 printf 'SENTINEL-CREDS\n'  >"$target/etc/rustopnsmcp/credentials.env"
-chmod 600 "$target"/var/lib/rustopnsmcp/* "$target"/etc/rustopnsmcp/{audit-hmac.key,devices.json,credentials.env}
+chmod 600 "$target"/var/lib/rustopnsmcp/{tokens.json,changeset-state.json} "$target"/etc/rustopnsmcp/{audit-hmac.key,devices.json,credentials.env}
 install_into >"$scratch/second.log"
 for pair in "var/lib/rustopnsmcp/tokens.json:SENTINEL-TOKENS" "var/lib/rustopnsmcp/changeset-state.json:SENTINEL-STATE" \
             "etc/rustopnsmcp/audit-hmac.key:SENTINEL-KEY" "etc/rustopnsmcp/credentials.env:SENTINEL-CREDS"; do

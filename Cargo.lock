@@ -1471,6 +1471,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "mecmcp-device"
+version = "0.41.0"
+source = "git+https://github.com/mechubsec/mecmcp?tag=v0.41.0#1686feb95e6c351474426d08f775effd904a0dc6"
+dependencies = [
+ "async-trait",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "mecmcp-http"
 version = "0.41.0"
 source = "git+https://github.com/mechubsec/mecmcp?tag=v0.41.0#1686feb95e6c351474426d08f775effd904a0dc6"
@@ -2347,6 +2363,7 @@ dependencies = [
  "mecmcp-audit",
  "mecmcp-auth",
  "mecmcp-changeset",
+ "mecmcp-device",
  "mecmcp-redact",
  "mecmcp-runtime",
  "mecmcp-secret",

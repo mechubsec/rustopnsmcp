@@ -1,0 +1,19 @@
+[
+ {
+  "name": "the check finished",
+  "tool": "upgrade_opnsense_firmware",
+  "arguments": {
+   "device": "opnsense-lab",
+   "action": "update"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/job_state": "^ready$"
+  },
+  "keys": [
+   "update_status",
+   "last_job_log_tail"
+  ],
+  "show": []
+ }
+]

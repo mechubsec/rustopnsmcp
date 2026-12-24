@@ -37,6 +37,19 @@ has been released yet, so everything is under Unreleased.
 
 ### Added
 
+- `upgrade_opnsense_firmware`, `revert_opnsense_config_backup` and
+  `update_opnsense_ids_rules`: direct commits that are a plan unless
+  `confirm: true`, and then need `--allow-direct-commit` (refused with audit
+  reason `direct_commit_disabled` before any request to the device). No
+  approval step and no automatic rollback; the firmware and IDS jobs are started
+  and not awaited; a config revert restores `config.xml` but not running
+  services. Refused while a change set on the device is applying or in a confirm
+  window.
+- `--device-lease-dir` (default `/var/lib/rustopnsmcp/device-leases`): a
+  `mecmcp-device` lease per device, held by a confirmed direct commit, a
+  change-set apply, a confirm or cancel of an open window, and the window's own
+  revert, which retries while the lease is held. An unusable directory refuses
+  startup. The packaged unit, tmpfiles, installer and image carry it.
 - Change sets for port forwards, outbound, 1:1 and NPTv6 NAT, static routes,
   VLANs, virtual IPs (not CARP) and Dnsmasq hosts. The fingerprint covers every
   kind. Fingerprints and plans from an earlier build must be taken again.

@@ -18,5 +18,5 @@ units = ["packaging/systemd/rustopnsmcp.service"]
 # --audit-hmac-key-file closes mecmcp#376: the binary creates its own key
 # because the image is distroless and has no shell for a wrapper, so the flag
 # must stay in ENTRYPOINT and R6 proves it reaches argv.
-must_survive_override = ["--device-mapping", "--tokens-file", "--state-file", "--audit-hmac-key-file"]
+must_survive_override = ["--device-mapping", "--tokens-file", "--state-file", "--device-lease-dir", "--audit-hmac-key-file"]
 audit_hmac_flag       = "--audit-hmac-key-file"

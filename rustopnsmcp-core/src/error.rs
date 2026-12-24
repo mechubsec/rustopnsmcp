@@ -38,6 +38,25 @@ pub enum OpnsenseError {
     #[error("write refused: {0}")]
     WriteRefused(String),
 
+    /// A refusal in this server's words that quotes text the device wrote.
+    ///
+    /// `Display` joins the two. The server keeps them apart, so the device
+    /// text reaches the caller tagged as untrusted, not as this server's own
+    /// words. Build it with [`OpnsenseError::with_device_text`].
+    #[error("{message}: {detail}")]
+    DeviceText {
+        /// This server's own message.
+        message: String,
+        /// What the device wrote, bounded and sanitized at construction.
+        detail: String,
+    },
+
+    /// A direct write left this process and its answer was lost or unreadable,
+    /// so whether the device acted is not known. Never retry on this: read the
+    /// device's state first.
+    #[error("outcome unknown: {0}; plan again to read the device's state before retrying")]
+    OutcomeUnknown(String),
+
     /// Transport, TLS, timeout, or rate-limit failure from `mecmcp-http`.
     ///
     /// The underlying error is classified and rendered without URLs, because
@@ -63,6 +82,21 @@ impl From<mecmcp_http::HttpError> for OpnsenseError {
 }
 
 impl OpnsenseError {
+    /// A [`Self::DeviceText`]: `message` is ours, `device_text` is the
+    /// device's and is bounded and stripped of control characters here.
+    #[must_use]
+    pub fn with_device_text(message: impl Into<String>, device_text: &str) -> Self {
+        let detail = sanitize_detail(device_text);
+        Self::DeviceText {
+            message: message.into(),
+            detail: if detail.is_empty() {
+                "(empty)".to_owned()
+            } else {
+                detail
+            },
+        }
+    }
+
     /// Whether this error leaves it unknown if the device actually received
     /// and applied the request, as opposed to a definite outcome (a rejected
     /// write, or a request that never reached the device).
@@ -91,6 +125,7 @@ impl OpnsenseError {
                 | mecmcp_http::HttpError::ResponseTooLarge { .. },
             ) => true,
             Self::Upstream { status, .. } => matches!(status, 502..=504),
+            Self::OutcomeUnknown(_) => true,
             _ => false,
         }
     }
@@ -174,6 +209,7 @@ mod tests {
                 detail: "unauthorized".to_owned(),
             },
             OpnsenseError::Malformed("test error".to_owned()),
+            OpnsenseError::with_device_text("our words", "device words"),
             OpnsenseError::Config("test config error".to_owned()),
             OpnsenseError::Http(mecmcp_http::HttpError::Timeout {
                 url: mecmcp_http::SafeUrl::from_unparsed("https://opnsense.example/api/test"),
@@ -266,6 +302,7 @@ mod tests {
         for error in indeterminate {
             assert!(error.is_indeterminate(), "{error}");
         }
+        assert!(OpnsenseError::OutcomeUnknown("x".to_owned()).is_indeterminate());
     }
 
     /// A connect failure never left this process, and a definite device

@@ -43,7 +43,8 @@ services:
     env_file:
       - path: ./credentials.env
         required: false
-    # ENTRYPOINT already carries the config paths, --state-file, --inventory-readonly
+    # ENTRYPOINT already carries the config paths, --state-file, --device-lease-dir,
+    # --inventory-readonly
     # and the audit baseline. Only the bind address and port are replaceable.
     # Binding 0.0.0.0 inside the container is required to publish the port;
     # the host side above stays on loopback. A non-loopback bind needs both

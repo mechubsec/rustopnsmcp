@@ -21,6 +21,7 @@ them.
 /var/lib/rustopnsmcp/              0700 rustopnsmcp:rustopnsmcp   state, the only path the service can write
 ├── tokens.json                    0600 rustopnsmcp:rustopnsmcp
 ├── changeset-state.json           0600 rustopnsmcp:rustopnsmcp
+├── device-leases/                 0700 rustopnsmcp:rustopnsmcp   one lock file per device
 └── audit.jsonl                    0600 rustopnsmcp:rustopnsmcp   only if --audit-log-file is set
 ```
 
@@ -33,6 +34,7 @@ them.
 | `/var/lib/rustopnsmcp` | `rustopnsmcp:rustopnsmcp` | `0700` | tmpfiles, `StateDirectory=` |
 | `/var/lib/rustopnsmcp/tokens.json` | `rustopnsmcp:rustopnsmcp` | `0600` | the `token` subcommands, then the service |
 | `/var/lib/rustopnsmcp/changeset-state.json` | `rustopnsmcp:rustopnsmcp` | `0600` | the service |
+| `/var/lib/rustopnsmcp/device-leases` | `rustopnsmcp:rustopnsmcp` | `0700` | tmpfiles; the service creates the lock files |
 | `/var/lib/rustopnsmcp/audit.jsonl` | `rustopnsmcp:rustopnsmcp` | `0600` | the service (optional) |
 
 `devices.json` is owned by the service user so the service can read it at
@@ -102,6 +104,7 @@ u rustopnsmcp - "rustopnsmcp service" /var/lib/rustopnsmcp /usr/sbin/nologin
 ```
 d /etc/rustopnsmcp 0750 root rustopnsmcp -
 d /var/lib/rustopnsmcp 0700 rustopnsmcp rustopnsmcp -
+d /var/lib/rustopnsmcp/device-leases 0700 rustopnsmcp rustopnsmcp -
 ```
 
 The installer copies them to those paths and applies them with:

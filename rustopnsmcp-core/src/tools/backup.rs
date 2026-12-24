@@ -5,6 +5,7 @@
 //! (plan P4 D2): a line passes only if it is a complete recognised form whose
 //! text is plainly harmless, and every other line's content is replaced.
 
+use crate::access::{AccessSummary, without_revision};
 use crate::client::OpnsenseClient;
 use crate::endpoints;
 use crate::error::OpnsenseError;
@@ -140,6 +141,33 @@ pub async fn list_config_backups(
         .collect();
     to_json(&page_slice(rows, &page))
 }
+
+/// Arguments for `revert_opnsense_config_backup`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RevertBackupArgs {
+    /// Which device, by its name in `devices.json`.
+    pub device: String,
+    /// Backup id to restore, such as `config-1700000000.1234.xml`.
+    pub backup: String,
+    /// `true` restores the backup. Omitted or `false` returns a plan and
+    /// changes nothing.
+    #[serde(default)]
+    pub confirm: Option<bool>,
+    /// The `newest_backup` the plan returned. Required with `confirm`: any
+    /// save since the plan changes the newest backup and refuses the revert.
+    #[serde(default)]
+    pub expected_newest_backup: Option<String>,
+    /// `true` accepts a backup whose web interface settings differ from the
+    /// live ones (the plan's `web_access_changed`). The API uses the same
+    /// interface, so the server can lose the device once they take effect.
+    #[serde(default)]
+    pub allow_web_access_change: Option<bool>,
+}
+
+/// Said by the plan and the result: a revert rewrites the file only.
+const REVERT_SCOPE: &str = "A revert restores config.xml only. Running services keep their \
+    current settings until each is reconfigured or the device is rebooted.";
 
 /// `get_opnsense_config_backup`: one backup, redacted, a window of lines.
 ///
@@ -472,4 +500,201 @@ fn unescape(text: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Refuse a revert that is unknown, a no-op, or would change this server's
+/// access. Returns the newest backup's id and what else the revert changes
+/// about accounts and web access.
+async fn require_revertable(
+    client: &OpnsenseClient,
+    backup: &str,
+) -> Result<(String, AccessSummary), OpnsenseError> {
+    validate_backup_id(backup)?;
+    let ids: Vec<String> = backup_items(client)
+        .await?
+        .iter()
+        .filter_map(|row| row.get("id").and_then(serde_json::Value::as_str))
+        .map(str::to_owned)
+        .collect();
+    let newest = ids
+        .first()
+        .ok_or_else(|| OpnsenseError::Malformed("the backup list is empty".to_owned()))?;
+    if !ids.iter().any(|id| id == backup) {
+        return Err(OpnsenseError::WriteRefused(format!(
+            "no such backup: {backup}"
+        )));
+    }
+    if backup == newest {
+        return Err(OpnsenseError::WriteRefused(format!(
+            "{backup} is already the newest backup, which is the live configuration"
+        )));
+    }
+    let target = client
+        .get_text(&endpoints::config_backup_download(backup))
+        .await?;
+    if target.trim().is_empty() {
+        return Err(OpnsenseError::Malformed(format!("{backup} is empty")));
+    }
+    let live = client
+        .get_text(&endpoints::config_backup_download(newest))
+        .await?;
+    let summary = client.own_access_after(&live, &target)?;
+    Ok((newest.clone(), summary))
+}
+
+/// `revert_opnsense_config_backup` without `confirm`: the redacted diff from
+/// the newest backup to the requested one, and `newest_backup` to confirm
+/// with. Sends only GET requests.
+///
+/// # Errors
+/// [`OpnsenseError::WriteRefused`] for an unknown backup, the newest backup, or
+/// one that would change this server's access; the errors of [`config_backup_diff`]
+/// when a side cannot be diffed safely.
+pub async fn plan_config_revert(
+    client: &OpnsenseClient,
+    args: &RevertBackupArgs,
+) -> Result<serde_json::Value, OpnsenseError> {
+    let (newest, access) = require_revertable(client, &args.backup).await?;
+    let diff = config_backup_diff(
+        client,
+        &BackupDiffArgs {
+            device: args.device.clone(),
+            older: newest.clone(),
+            newer: args.backup.clone(),
+            max_bytes: None,
+        },
+    )
+    .await?;
+    let mut plan = serde_json::json!({
+        "backup": args.backup,
+        "newest_backup": newest,
+        "server_keeps_access": true,
+        "accounts_changed": access.accounts_changed,
+        "web_access_changed": access.web_access_changed,
+        "diff": diff,
+        "scope": REVERT_SCOPE,
+    });
+    if access.accounts_changed_total > access.accounts_changed.len() {
+        plan["accounts_changed_total"] = access.accounts_changed_total.into();
+    }
+    Ok(plan)
+}
+
+/// `revert_opnsense_config_backup` with `confirm: true`: restore the backup.
+///
+/// Re-reads the backup list first and refuses unless the newest backup is
+/// `expected_newest_backup`. The POST is sent once and never retried; only
+/// `{"status": "reverted"}` is success.
+///
+/// # Errors
+/// [`OpnsenseError::WriteRefused`] when `confirm` is not `true`,
+/// `expected_newest_backup` is missing or the plan's refusals apply;
+/// [`OpnsenseError::DeviceText`] when the newest backup is no longer the
+/// expected one or the device answers anything but `reverted`;
+/// [`OpnsenseError::OutcomeUnknown`] when the answer is lost or the live
+/// configuration after a `reverted` answer is not the requested backup.
+pub async fn revert_config_backup(
+    client: &OpnsenseClient,
+    args: &RevertBackupArgs,
+) -> Result<serde_json::Value, OpnsenseError> {
+    if args.confirm != Some(true) {
+        return Err(OpnsenseError::WriteRefused(
+            "confirm must be true to revert a backup".to_owned(),
+        ));
+    }
+    validate_backup_id(&args.backup)?;
+    let Some(expected) = args.expected_newest_backup.as_deref() else {
+        return Err(OpnsenseError::WriteRefused(
+            "expected_newest_backup is required, from the plan's newest_backup".to_owned(),
+        ));
+    };
+    // The plan runs every check the plan shows, including the safe-diff refusal.
+    let plan = plan_config_revert(client, args).await?;
+    let newest = plan
+        .get("newest_backup")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| OpnsenseError::Malformed("the plan has no newest backup".to_owned()))?
+        .to_owned();
+    if newest != expected {
+        return Err(OpnsenseError::with_device_text(
+            format!("the newest backup is not {expected}; plan again"),
+            &newest,
+        ));
+    }
+    if plan["web_access_changed"] == true && args.allow_web_access_change != Some(true) {
+        return Err(OpnsenseError::WriteRefused(
+            "the backup changes the web interface settings, which this server's own access \
+             depends on; read the plan's diff, then set allow_web_access_change to true to \
+             accept that"
+                .to_owned(),
+        ));
+    }
+    let answer = client
+        .post_once(
+            &endpoints::config_backup_revert(&args.backup),
+            &serde_json::json!({}),
+            "config revert",
+        )
+        .await?;
+    if answer.get("status").and_then(serde_json::Value::as_str) != Some("reverted") {
+        return Err(OpnsenseError::with_device_text(
+            "the device did not confirm the revert; its answer follows, plan again to read its \
+             state before retrying",
+            &answer.to_string(),
+        ));
+    }
+    // The revert has happened: a failed re-read must not look like a failure.
+    let new_newest = backup_items(client).await.ok().and_then(|items| {
+        items
+            .first()
+            .and_then(|row| row.get("id"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    });
+    // `revertBackupAction` answers `reverted` even when the restore failed and
+    // the device kept its old configuration, so read the live one back.
+    let verified = match &new_newest {
+        Some(live_id) => live_matches_backup(client, live_id, &args.backup).await,
+        None => None,
+    };
+    if verified == Some(false) {
+        return Err(OpnsenseError::OutcomeUnknown(
+            "the device answered reverted but its live configuration is not the requested \
+             backup"
+                .to_owned(),
+        ));
+    }
+    let mut result = serde_json::json!({
+        "status": "reverted",
+        "backup": args.backup,
+        "previous_newest_backup": newest,
+        "newest_backup": new_newest,
+        "verified": verified == Some(true),
+        "scope": REVERT_SCOPE,
+    });
+    if verified.is_none() {
+        result["note"] = "The live configuration could not be read back to confirm the \
+            restore. Check it with get_opnsense_config_backup_diff."
+            .into();
+    }
+    Ok(result)
+}
+
+/// Whether the backup `live_id` equals `requested`, ignoring the top-level
+/// `<revision>` block. `None` when either cannot be read or compared.
+async fn live_matches_backup(
+    client: &OpnsenseClient,
+    live_id: &str,
+    requested: &str,
+) -> Option<bool> {
+    validate_backup_id(live_id).ok()?;
+    let live = client
+        .get_text(&endpoints::config_backup_download(live_id))
+        .await
+        .ok()?;
+    let wanted = client
+        .get_text(&endpoints::config_backup_download(requested))
+        .await
+        .ok()?;
+    Some(without_revision(&live)? == without_revision(&wanted)?)
 }

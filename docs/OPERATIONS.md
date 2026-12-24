@@ -94,6 +94,9 @@ unknown key inside `policy` refuses the load, and a reload then keeps the
 previous inventory. `add_device` never writes a policy and leaves existing ones
 as they are.
 
+`--allow-direct-commit` alone governs the [direct commits](#direct-commits). The
+write policy above lists change-set operations only and does not limit them.
+
 ## Confirm window for filter rules
 
 Applying a filter-rule change set opens a confirm window: the change is live,
@@ -120,6 +123,76 @@ Whoever applies the change chooses the window, `0` included, and the approver
 does not see that choice. Its owner may also confirm it. The window guards
 against a mistake, not against the caller. Each automatic revert is audited as
 `confirm_window_revert` with the change set and its owner.
+
+## Direct commits
+
+`upgrade_opnsense_firmware`, `revert_opnsense_config_backup` and
+`update_opnsense_ids_rules` change the device with no change set: no approval
+step, no preview a second person signs, no automatic rollback. Each is a plan
+until `confirm` is `true`. A plan reads the device and changes nothing, and
+needs no flag. A confirm needs `--allow-direct-commit` (off by default; refused
+before any request to the device), and the token must name the tool: a `*` tool
+scope covers reads only. The caller reads "direct-commit tools are disabled on
+this server"; the audit record carries the reason `direct_commit_disabled`.
+
+Every confirmed call takes the device lease (`--device-lease-dir`, one lock
+file per device) and the server's per-device guard. A held lease is refused, not
+waited out. A revert, a firmware `update`, `upgrade` or `reboot` is also refused
+while a change set on that device is applying or has a confirm window open; an
+apply waits while one of these runs. A firmware `check` and the IDS update do
+not touch the configuration, so a change set does not block them.
+
+After a firmware `update`, `upgrade` or `reboot` this server started, an apply
+or a config revert on that device is refused until the firmware job state reads
+`ready` twice, at least 60 seconds apart. The first call after the job ends is
+therefore refused and starts that wait; a state that cannot be read (a rebooting
+device) refuses too and starts it again. A device this server started no job on sees no extra
+request. The firmware launcher holds its lock only while the job script runs:
+the script reboots with `rc.reboot` and exits, so the lock is free while the
+shutdown is under way, and `reboot` takes no lock at all. The 60 seconds cover
+that gap; they do not prove the device is back.
+
+What this does not cover:
+
+- The exclusion of change sets is per server. Only the lease spans servers, and
+  only for the duration of one call: it does not keep a second server's apply
+  away from a firmware job that is still running after the call returned.
+- The firmware-job memory is in process. A restart loses it.
+- One firewall listed under two device names is two devices to this server, and
+  is not excluded from itself.
+- The update job resolves the repository again when it starts, so the version
+  it installs can differ from the plan's. Run a firmware `check` just before
+  the plan you confirm.
+
+| Tool | What `confirm: true` needs | What it does |
+|---|---|---|
+| `upgrade_opnsense_firmware` | `action` (`check`, `update`, `upgrade`, `reboot`); for `update` and `upgrade`, `expected_target`, the version the plan offered | Starts the firmware job and returns. It does not wait: plan again to read the job state and log. An update or upgrade may reboot the device, and `reboot` does at once. |
+| `revert_opnsense_config_backup` | `backup`, and `expected_newest_backup` from the plan | Restores that `config.xml` backup. Refused for the newest backup, and for one that would change this server's own access: the user holding its API key must keep the same user id, `disabled`, `expires`, privileges and group privileges as in the live configuration (XML comments are ignored). The plan lists `accounts_changed` (users, and groups as `group:<name>`, added, removed or changed) and `web_access_changed`. A backup that changes the web interface settings, which the API shares, also needs `allow_web_access_change: true`. The check does not cover interface addresses or firewall rules: read the diff. The result says `verified: true` when the live configuration read back equals the backup, apart from its `<revision>` block; without a readback it says `verified: false` and a note. |
+| `update_opnsense_ids_rules` | nothing more | Starts the Suricata rule download and returns. Refused when no ruleset is enabled. The device reports no result: plan again later and compare `modified_local`. |
+
+**A revert restores the file, not the running services.** OPNsense rewrites
+`config.xml` and reloads nothing. Services keep their current settings until each
+is reconfigured, or the device reboots. Check the device before relying on it.
+
+**A revert can delete older backups.** OPNsense saves the restored file as a new
+backup, and its backup count (`system.backupcount`, 100 by default) is the
+restored file's own setting: a lower count removes the oldest backups.
+
+**`reverted` is not proof.** The device answers `reverted` even when the restore
+failed and it kept its old configuration. The server reads the live
+configuration back; if it is not the requested backup the call reports an error
+that says so.
+
+**A lost answer.** The POST is sent once and never retried. If its answer is
+lost the call reports that the outcome is unknown: plan again and read the
+device (the firmware job state and log, `newest_backup`, or `modified_local`)
+before repeating anything. An `expected_target` or `expected_newest_backup` the
+device has moved past is refused, so an old plan cannot be confirmed late.
+
+**The lease directory.** It must be usable at startup or the server refuses to
+start. Two servers that share it cannot write to one device at once; the confirm
+window's own revert is the one operation that waits for a held lease instead of
+being refused, retrying until it gets through.
 
 ## An apply interrupted by a restart
 

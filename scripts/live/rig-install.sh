@@ -21,7 +21,7 @@ same_guest() {
 inrig() { same_guest; ssh -n "$RIG_PVE" pct exec "$vmid" -- "$@"; }
 ip=$(inrig hostname -I | awk '{print $1}')
 [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "$rig has no IPv4 address" >&2; exit 1; }
-mode=""; [ "$rig" = test-labmode-opns ] && mode="--lab-mode"
+mode=""; [ "$rig" = test-labmode-opns ] && mode="--lab-mode --allow-direct-commit"
 emit() { ssh "$LAB_HOST" env "LAB_ENV_FILE=$LAB_ENV_FILE" bash -s -- "$1" < "$here/emit-credential.sh"; }
 tmp=$(ssh -n "$RIG_PVE" mktemp -d); local_tmp=$(mktemp -d)
 require_match "node temp dir" "$tmp" "$abs_path_re"

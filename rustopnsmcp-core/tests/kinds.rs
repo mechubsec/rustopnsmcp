@@ -594,6 +594,9 @@ fn reply_clone(reply: &Reply) -> Reply {
         Reply::Json(value) => Reply::Json(value.clone()),
         Reply::Text(text) => Reply::Text(text.clone()),
         Reply::Status(status) => Reply::Status(*status),
+        Reply::Sequence(bodies) => {
+            Reply::Sequence(std::sync::Mutex::new(bodies.lock().unwrap().clone()))
+        }
     }
 }
 

@@ -18,6 +18,8 @@ pub enum Reply {
     Text(String),
     /// This status with a JSON error body.
     Status(u16),
+    /// HTTP 200 with each body in turn; the last repeats.
+    Sequence(Mutex<Vec<Value>>),
 }
 
 /// Every request seen, as `(method, path with query, body)`.
@@ -101,6 +103,15 @@ pub async fn mock(routes: Vec<(&str, Reply)>) -> Mock {
                 let (status, text) = match routes.get(&path) {
                     Some(Reply::Json(value)) => (200, value.to_string()),
                     Some(Reply::Text(text)) => (200, text.clone()),
+                    Some(Reply::Sequence(bodies)) => {
+                        let mut bodies = bodies.lock().unwrap();
+                        let next = if bodies.len() > 1 {
+                            bodies.remove(0)
+                        } else {
+                            bodies[0].clone()
+                        };
+                        (200, next.to_string())
+                    }
                     Some(Reply::Status(status)) => (*status, r#"{"errorMessage":"x"}"#.to_owned()),
                     None => (404, r#"{"errorMessage":"Endpoint not found"}"#.to_owned()),
                 };
