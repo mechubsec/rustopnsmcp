@@ -35,7 +35,7 @@ const SAFE_ATTRIBUTES: [&str; 3] = ["uuid", "version", "persisted_at"];
 
 /// OPNsense tag names the mecmcp denylist does not know. Matched as a
 /// substring of the lower-cased name, so over-redaction is the failure mode.
-const SECRET_TAG_FRAGMENTS: [&str; 14] = [
+const SECRET_TAG_FRAGMENTS: [&str; 17] = [
     "prv",
     "crt",
     "otp",
@@ -50,6 +50,9 @@ const SECRET_TAG_FRAGMENTS: [&str; 14] = [
     "pass",
     "token",
     "scrambled",
+    "subscription",
+    "simpin",
+    "credential",
 ];
 
 /// Fields of one backup list row.

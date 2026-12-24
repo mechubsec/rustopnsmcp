@@ -408,6 +408,7 @@ async fn firmware_status_reads_the_fixture() {
         .expect("firmware status");
     assert_eq!(status["status"], "none");
     assert_eq!(status["product"]["product_version"], "26.7.5");
+    assert!(status["product"].get("product_license").is_none());
 }
 
 #[tokio::test]
@@ -422,6 +423,9 @@ async fn list_interfaces_pages_the_overview_by_identifier() {
     assert_eq!(interfaces["rows"][2]["identifier"], "lan");
     assert_eq!(interfaces["rows"][4]["identifier"], "wan");
     assert_eq!(interfaces["next_offset"], serde_json::Value::Null);
+    for row in interfaces["rows"].as_array().expect("rows") {
+        assert!(row.get("config").is_none() && row.get("carp").is_none());
+    }
 }
 
 #[tokio::test]

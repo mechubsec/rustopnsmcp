@@ -322,8 +322,15 @@ pub async fn device_facts(
 /// # Errors
 /// As [`system_status`].
 pub async fn firmware_status(client: &OpnsenseClient) -> Result<serde_json::Value, OpnsenseError> {
-    let raw = client.get(endpoints::FIRMWARE_STATUS).await?;
+    let mut raw = client.get(endpoints::FIRMWARE_STATUS).await?;
     require_object(&raw)?;
+    // Subscription licence data, whose shape OPNsense core does not define.
+    if let Some(product) = raw
+        .get_mut("product")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        product.remove("product_license");
+    }
     Ok(raw)
 }
 
@@ -365,6 +372,11 @@ pub async fn list_interfaces(
             ));
         }
     };
+    // The raw config.xml nodes; OPNsense's own per-interface call drops both.
+    for row in all.iter_mut().filter_map(serde_json::Value::as_object_mut) {
+        row.remove("config");
+        row.remove("carp");
+    }
     all.sort_by(|left, right| {
         let key = |row: &serde_json::Value| {
             row.get("identifier")

@@ -26,6 +26,11 @@ the new pair is unusable the old one keeps serving and
 It does not reload command-line flags, the HMAC key, or the unit. Those need
 `systemctl restart rustopnsmcp`.
 
+**A revoked or rotated token works until a reload succeeds.** `token revoke`
+only edits the file: send SIGHUP afterwards, or pass `--server-pid`. If the token
+file cannot be read, the old tokens stay valid and `token store reload failed` is
+logged as an error. To cut access off at once, stop the service.
+
 A reload is not all-or-nothing. If `devices.json` fails to parse or its schema
 check fails, the previous inventory is kept and the client rebuild is skipped.
 But if it parses and a client cannot then be built, the new inventory is already

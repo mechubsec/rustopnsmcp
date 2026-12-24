@@ -10313,7 +10313,7 @@ The `action_count` key and the `rollback_failures` rendering are as the code bui
 - [x] P4.9 Read-only users and groups: `list_opnsense_users`, `list_opnsense_groups` (password hashes and API keys redacted, with pinning tests).
 - [x] P4.10 os-frr read-only routing diagnostics, the one plugin in v1.0 scope (spec §1): `list_opnsense_frr_bgp_neighbors`, `list_opnsense_frr_routes`, refused cleanly when the plugin is absent.
 - [x] P4.11 Pagination (`limit`/`offset`/`max_bytes`) and the redaction-contract sentence on every new list tool. `every_tool_description_states_the_redaction_contract` and `scripts/parity-check.sh --phase P4` must stay green.
-- [ ] P4.12 Gate evidence: a live run of each new read on opnsense-lab, and the security reviewer's per-read redaction sign-off.
+- [x] P4.12 Gate evidence: a live run of each new read on opnsense-lab, and the security reviewer's per-read redaction sign-off.
 
 ### P4 — Detailed plan
 
@@ -10384,7 +10384,13 @@ Install os-frr on opnsense-lab, extend `scripts/live/calls/reads.json`, run ever
 - Redaction: the output of 13 tools (every line of the newest backup, every adjacent backup diff, users, groups, certificates, activity, VPN, CARP, pf counters, Unbound, FRR, NAT, firewall log; 308 KB) was compared on the dev host with the 10 distinct secret values in the three newest real backups (`password`, `apikeys`, `authorizedkeys`, `crt`, `prv`, `user_apitoken`). None appeared. A control value (the hostname) was found, so the comparison works.
 - Not proven live, because the lab has none: rows for IPsec, OpenVPN, WireGuard, CARP, BGP neighbours, FRR routes, DHCPv6 leases, Unbound overrides and NPT. Those shapes rest on the OPNsense source and mock tests.
 - Re-run after the review fixes (searches matched on visible fields only, CDATA backup diffs refused, bounds measured as returned): 37 of 37 pass, and the leak comparison is again empty.
-- Still open: the security reviewer's per-read sign-off (P4.12).
+- **P4.12 per-read sign-off, 2026-12-23.** An independent review by a subagent, reading
+  the code and the OPNsense source (nothing was run), covered every read tool on main
+  `c4360fb`. It signed off on condition that config backups redact the firmware
+  subscription key and the PPP SIM PIN, which passed through before; both are fixed with
+  a test. The interfaces overview no longer passes the raw `config` and `carp` nodes, and
+  the firmware status drops `product_license`. Limit that stays: a short secret typed
+  into free text, such as a description, cannot be recognised.
 
 
 ## P5 — Write breadth
