@@ -2,6 +2,7 @@
 
 mod audit;
 mod confirm;
+mod direct;
 mod lifecycle;
 mod respond;
 
@@ -467,7 +468,14 @@ impl OpnsenseServer {
     }
 }
 
-#[tool_router(router = opns_tool_router, vis = "pub(crate)")]
+impl OpnsenseServer {
+    /// Every tool: the reads and change sets, and the direct commits.
+    pub(crate) fn opns_tool_router() -> ToolRouter<Self> {
+        Self::read_tool_router() + Self::direct_tool_router()
+    }
+}
+
+#[tool_router(router = read_tool_router, vis = "pub(crate)")]
 impl OpnsenseServer {
     #[tool(
         name = "get_device_list",
@@ -2216,6 +2224,7 @@ impl ServerHandler for OpnsenseServer {
         let tool = request.name.to_string();
         let mut audit = audit::open(caller, &tool, request.arguments.as_ref());
         let device = audit::device_hint(request.arguments.as_ref());
+        let confirmed_direct_commit = direct::is_confirmed(&tool, request.arguments.as_ref());
         if let Some(change_set_id) = audit::change_set_id_hint(request.arguments.as_ref()) {
             audit.meta("change_set_id", change_set_id);
         }
@@ -2223,6 +2232,12 @@ impl ServerHandler for OpnsenseServer {
         if let Err(error) = authorize_call(caller, &tool, device.as_deref(), WRITE_TOOLS) {
             audit.deny("scope");
             return Ok(CallToolResponse::Complete(tool_error(error)));
+        }
+        // Before the handler, so a refusal never reaches the device.
+        if confirmed_direct_commit
+            && let Err(refusal) = self.options.direct_commit.check(&mut audit)
+        {
+            return Ok(CallToolResponse::Complete(tool_error(refusal)));
         }
 
         let call = ToolCallContext::new(self, request, context);
@@ -2471,6 +2486,9 @@ mod tests {
         "list_opnsense_frr_bgp_neighbors",
         "list_opnsense_frr_routes",
         "get_opnsense_config_fingerprint",
+        "upgrade_opnsense_firmware",
+        "revert_opnsense_config_backup",
+        "update_opnsense_ids_rules",
     ];
 
     /// The two read-shaped change-set tools that redact their own result
@@ -2625,18 +2643,21 @@ mod tests {
         assert!(leaking.is_empty());
     }
 
-    /// The five change-set lifecycle tools plus the two inventory-write
-    /// tools are the only mutating surface; this is meant to stay visible
+    /// The five change-set lifecycle tools, the two inventory-write tools and
+    /// the three direct-commit tools are the only mutating surface; this is meant to stay visible
     /// rather than silently assumed. Status and list are reads, as in
     /// rustjunosmcp.
     #[test]
     fn write_tools_covers_the_change_set_lifecycle() {
-        assert_eq!(WRITE_TOOLS.len(), 7);
+        assert_eq!(WRITE_TOOLS.len(), 10);
         assert!(WRITE_TOOLS.contains(&"create_opnsense_change_set"));
         assert!(!WRITE_TOOLS.contains(&"get_opnsense_change_set_status"));
         assert!(!WRITE_TOOLS.contains(&"list_opnsense_change_sets"));
         assert!(WRITE_TOOLS.contains(&"add_device"));
         assert!(WRITE_TOOLS.contains(&"reload_devices"));
+        for tool in direct::DIRECT_COMMIT_TOOLS {
+            assert!(WRITE_TOOLS.contains(&tool), "{tool}");
+        }
     }
 
     /// A stdio caller carries no verified token entry, so its actor type

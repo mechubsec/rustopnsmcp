@@ -73,6 +73,9 @@ pub const TOOL_NAMES: &[&str] = &[
     "cancel_opnsense_change_set",
     "get_opnsense_change_set_status",
     "list_opnsense_change_sets",
+    "upgrade_opnsense_firmware",
+    "revert_opnsense_config_backup",
+    "update_opnsense_ids_rules",
 ];
 
 /// The mutating tools, passed to `mecmcp_server::authorize_call`.
@@ -88,4 +91,7 @@ pub const WRITE_TOOLS: &[&str] = &[
     "create_opnsense_change_set",
     "add_device",
     "reload_devices",
+    "upgrade_opnsense_firmware",
+    "revert_opnsense_config_backup",
+    "update_opnsense_ids_rules",
 ];
