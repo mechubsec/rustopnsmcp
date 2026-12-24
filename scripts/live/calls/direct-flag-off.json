@@ -32,7 +32,7 @@
    "confirm": true
   },
   "expect": "error",
-  "error_contains": "direct_commit_disabled"
+  "error_contains": "direct-commit tools are disabled on this server"
  },
  {
   "name": "reboot refused",
@@ -43,7 +43,7 @@
    "confirm": true
   },
   "expect": "error",
-  "error_contains": "direct_commit_disabled"
+  "error_contains": "direct-commit tools are disabled on this server"
  },
  {
   "name": "IDS plan needs no flag",
@@ -65,7 +65,7 @@
    "confirm": true
   },
   "expect": "error",
-  "error_contains": "direct_commit_disabled"
+  "error_contains": "direct-commit tools are disabled on this server"
  },
  {
   "name": "revert plan needs no flag",
@@ -90,7 +90,7 @@
    "expected_newest_backup": "$newest"
   },
   "expect": "error",
-  "error_contains": "direct_commit_disabled"
+  "error_contains": "direct-commit tools are disabled on this server"
  },
  {
   "name": "nothing was saved",

@@ -80,7 +80,9 @@ JSON
 printf '{"gone":"STALEVALUE"}' > stale.json
 cd - >/dev/null
 client=(python3 -I scripts/live/mcp_call.py)
-server=(--stdio -- "$bin" --device-mapping "$work/devices.json" --inventory-readonly)
+# The default lease directory is under /var/lib, which an unprivileged user cannot create.
+mkdir -m 0700 "$work/leases"
+server=(--stdio -- "$bin" --device-mapping "$work/devices.json" --inventory-readonly --device-lease-dir "$work/leases")
 out=$("${client[@]}" "$work/calls.json" "${server[@]}") || true  # a failing call must still print its FAIL line
 printf '%s\n' "$out"
 [ "$(printf '%s\n' "$out" | grep -c '^PASS')" = 4 ]

@@ -61,9 +61,9 @@ a mutating tool; see Scope below):
 | `authorization` | `allowed`, `denied`, or `no_auth` (stdio, or `--allow-no-auth`). |
 | `result` | `ok`, `error`, `denied` or `unsettled` (the client disconnected before an outcome). |
 | `error_kind`, `error` | For `error`: a stable category (`tool_error`, `rejected`, `unexpected_response`, `timeout`, and so on) and a fixed bounded message. |
-| `reason` | For `denied`: why. `insufficient_scope` for a token scope refusal; `direct_commit_disabled` for a direct-commit tool called with `confirm: true` without `--allow-direct-commit`. A confirmed call under the flag carries `direct_commit_allowed=true`. |
+| `reason` | For `denied`: why. `insufficient_scope` for a token scope refusal; `direct_commit_disabled` for a direct-commit tool called with `confirm: true` without `--allow-direct-commit` (the caller sees "direct-commit tools are disabled on this server", not this word). A confirmed call under the flag carries `direct_commit_allowed=true`. |
 | `duration_ms` | Wall time of the call. |
-| `metadata` | Non-secret key=value detail. `layer=preflight` on transport records. |
+| `metadata` | Non-secret key=value detail. `layer=preflight` on transport records. A confirmed direct commit also carries `firmware_action`, `backup_id`, `expected_target` and `expected_newest_backup`, each only when the argument is a string and cut to 128 bytes. |
 
 Scope: a token's tool scope `*` covers every read tool and **none** of the
 mutating ones. To let a token create or apply change sets, name those tools

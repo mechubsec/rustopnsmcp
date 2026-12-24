@@ -32,7 +32,7 @@
    "expected_target": "0.0.0"
   },
   "expect": "error",
-  "error_contains": "write refused"
+  "error_contains": "does not offer"
  },
  {
   "name": "IDS update with no ruleset enabled",
@@ -153,7 +153,8 @@
   },
   "expect": "ok",
   "pointers": {
-   "/status": "^reverted$"
+   "/status": "^reverted$",
+   "/verified": "^True$"
   }
  },
  {
