@@ -6,7 +6,7 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [1.0.0] - 2026-12-23
+## [1.0.0] - 2026-12-24
 
 The first release. It is verified live against OPNsense 26.7.5 and 26.7.11 only.
 
