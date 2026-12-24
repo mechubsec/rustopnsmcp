@@ -78,9 +78,13 @@ fn audited_call_with(
             // Only the arguments the tool takes: the others are unknown fields.
             let wanted: &[&str] = match tool {
                 "upgrade_opnsense_firmware" => &["device", "action", "confirm", "expected_target"],
-                "revert_opnsense_config_backup" => {
-                    &["device", "backup", "confirm", "expected_newest_backup"]
-                }
+                "revert_opnsense_config_backup" => &[
+                    "device",
+                    "backup",
+                    "confirm",
+                    "expected_newest_backup",
+                    "allow_web_access_change",
+                ],
                 _ => &["device", "confirm"],
             };
             arguments

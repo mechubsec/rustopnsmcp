@@ -10486,7 +10486,7 @@ and is retried. Those rest on the mock tests.
 - **D1 One rule for all three tools.** `confirm` omitted or `false` is a read-only plan and needs no flag. `confirm: true` acts, and needs `--allow-direct-commit`; without the flag it is refused with `direct_commit_disabled` before any request to the device (the caller reads "direct-commit tools are disabled on this server").
 - **D2 The confirm names what was reviewed.** Each plan returns a value the confirm must repeat, and the server re-reads it immediately before acting. A mismatch is refused, so an old plan cannot be confirmed against a device that has moved on.
 - **D3 `upgrade_opnsense_firmware`:** `action` is `check`, `update`, `upgrade` or `reboot`. The plan returns installed and target version, whether a reboot is needed, package counts, the job state (`ready` or `busy`) and the redacted tail of the last job log. `update` and `upgrade` need `expected_target`, and are refused unless the device's last check offers exactly that action and version. The tool starts the job and returns; it never waits, because an update outlives a request. Progress is read by planning again. A `busy` device refuses every action.
-- **D4 `revert_opnsense_config_backup`:** the newest backup is the live configuration (`Config::save` writes both; confirmed by hash on the lab). The plan returns the redacted diff from the newest backup to the requested one, and `newest_backup`. The confirm needs `expected_newest_backup`; any save in between changes it. The confirm builds the plan first, so every refusal the plan has applies to it. The revert is refused when the requested backup would change this server's own access, because it would lock the server out: the user whose `apikeys` hold the key must have the same `uid`, `disabled`, `expires` and `priv` values, and the groups listing that uid the same `priv` values, as in the newest backup (XML comments ignored; an unterminated comment, or a live side without the key, refuses); when it is already the newest; and when either side cannot be diffed safely. The plan also lists `accounts_changed` and `web_access_changed`. After a `reverted` answer the live configuration is read back and compared with the requested backup, ignoring the top-level `<revision>` block, because `revertBackupAction` ignores the result of `restoreBackup`: equal gives `verified: true`, different is an error, and an unreadable readback succeeds with `verified: false` and a note. The restored file's own backup count can delete older backups.
+- **D4 `revert_opnsense_config_backup`:** the newest backup is the live configuration (`Config::save` writes both; confirmed by hash on the lab). The plan returns the redacted diff from the newest backup to the requested one, and `newest_backup`. The confirm needs `expected_newest_backup`; any save in between changes it. The confirm builds the plan first, so every refusal the plan has applies to it. The revert is refused when the requested backup would change this server's own access, because it would lock the server out: the user whose `apikeys` hold the key must have the same `uid`, `disabled`, `expires` and `priv` values, and the groups listing that uid the same `priv` values, as in the newest backup (XML comments ignored; an unterminated comment, or a live side without the key, refuses); when it is already the newest; and when either side cannot be diffed safely. The plan also lists `accounts_changed` (users and groups) and `web_access_changed`; the latter refuses the confirm unless it carries `allow_web_access_change: true`. A document type declaration refuses. After a `reverted` answer the live configuration is read back and compared with the requested backup, ignoring the top-level `<revision>` block, because `revertBackupAction` ignores the result of `restoreBackup`: equal gives `verified: true`, different is an error, and an unreadable readback succeeds with `verified: false` and a note. The restored file's own backup count can delete older backups.
 - **D5 A revert restores the file, not the running services.** OPNsense rewrites `config.xml` and reloads nothing. The tool says so in its description and result, and does not guess at which services to reconfigure.
 - **D6 `update_opnsense_ids_rules`:** the plan lists the rulesets with `enabled` and `modified_local`, and whether IDS is enabled. The confirm is refused when no ruleset is enabled, since the job would then do nothing and still answer `OK`. It starts the job detached (`updateRules/1`; the synchronous form can outlast the 30-second client timeout) and returns. The device reports no result for this job, so the tool says to plan again and compare `modified_local`. Nothing to bind, so D2 does not apply.
 - **D7 Device leases.** `--device-lease-dir` (default as `rustjunosmcp`) holds one `mecmcp-device` lock file per device. A confirmed direct commit takes it, and so does a change-set apply, confirm, cancel or window revert, so two servers that share the directory cannot write to one device at once. A held lease is refused, not waited out.
@@ -10498,7 +10498,29 @@ and is retried. Those rest on the mock tests.
 
 - [x] **P6-A Core** (`tools/firmware.rs`, `tools/ids.rs`, `tools/backup.rs`, `endpoints.rs`, `client.rs`): plan and act functions for the three tools, D2 to D6, against the mock device.
 - [x] **P6-B Server** (`server/`, `cli.rs`, `startup.rs`, `main.rs`, packaging): register the tools, D1, D7 and D8, audit, README, OPERATIONS.md, CHANGELOG, the two P6 parity allowlist entries removed, `parity-check --phase P6`.
-- [ ] **P6-C Live gate:** each tool refused without the flag, planned, confirmed and verified on opnsense-lab; a stale confirm refused; the revert proven by the fingerprint returning to its value before the change.
+- [x] **P6-C Live gate:** each tool refused without the flag, planned, confirmed and verified on opnsense-lab; a stale confirm refused; the revert proven by the fingerprint returning to its value before the change.
+
+**P6 gate, 2026-12-23, opnsense-lab (26.7.5), builds of the P6 branch:**
+
+| Check | Rig | Result |
+|---|---|---|
+| Without `--allow-direct-commit`: each confirmed call refused, each plan answered | `test-twoperson-opns` | 9 of 9 calls |
+| With the flag: stale and missing confirm values refused, revert to the live configuration refused, IDS update refused with no ruleset enabled | `test-labmode-opns` | 22 of 22 calls (`direct.json`) |
+| An alias created by a change set, then a config revert: `verified: true`, fingerprint back at its value before the change | `test-labmode-opns` | in `direct.json` |
+| A revert refused while a confirm window is open | `test-labmode-opns` | in `direct.json` |
+| A firmware `check` started and seen to finish | `test-labmode-opns` | 1 of 1 (`direct-after-check.json`) |
+| Change-set flows with leases on: windows opened, lapsed, confirmed, cancelled; alias | `test-labmode-opns` | 5, 4, 10, 6 and 18 calls |
+| Every read | `test-labmode-opns` | 40 of 40 |
+
+**P6.7 stays open.** Firmware `update`, `upgrade` and `reboot` were not run: they
+restart opnsense-lab, which the lab rules leave to the maintainer. An IDS update that
+starts was not run either, since the lab has no ruleset enabled. Both rest on the mock
+tests. The rigs share no lease directory, so two servers contending for one lease were
+only tested in-process.
+
+**Security review:** no critical or high. The conditions of the sign-off (a revert runs the
+plan's checks, keeps the server's own access, is read back, and needs consent for a web
+interface change) are met and tested.
 
 ## P7 — Release
 

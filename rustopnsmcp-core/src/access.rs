@@ -14,7 +14,8 @@ const MAX_ACCOUNT_NAMES: usize = 100;
 /// What the revert plan says about accounts and web access.
 #[derive(Debug, PartialEq, Eq)]
 pub struct AccessSummary {
-    /// Names of users added, removed or changed, sorted, at most 100.
+    /// Names of users, and of groups as `group:<name>`, added, removed or
+    /// changed, sorted, at most 100.
     pub accounts_changed: Vec<String>,
     /// How many names there were before the cap.
     pub accounts_changed_total: usize,
@@ -133,17 +134,23 @@ fn normalized(block: &str) -> String {
     block.lines().map(str::trim).collect::<Vec<_>>().join("\n")
 }
 
-/// Each user block by name.
-fn users_by_name(xml: &str) -> BTreeMap<String, String> {
-    let mut users: BTreeMap<String, String> = BTreeMap::new();
-    for user in elements(xml, "user") {
-        let name = values(user, "name")
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| "(unnamed)".to_owned());
-        users.entry(name).or_default().push_str(&normalized(user));
+/// Each user block by name, and each group block as `group:<name>`: group
+/// membership and group privileges live in the group.
+fn accounts_by_name(xml: &str) -> BTreeMap<String, String> {
+    let mut accounts: BTreeMap<String, String> = BTreeMap::new();
+    for (tag, prefix) in [("user", ""), ("group", "group:")] {
+        for block in elements(xml, tag) {
+            let name = values(block, "name")
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| "(unnamed)".to_owned());
+            accounts
+                .entry(format!("{prefix}{name}"))
+                .or_default()
+                .push_str(&normalized(block));
+        }
     }
-    users
+    accounts
 }
 
 /// The `<webgui>` blocks under `<system>`.
@@ -174,6 +181,13 @@ pub fn compare_own_access(
     let (Some(live), Some(target)) = (strip_comments(live), strip_comments(target)) else {
         return Err("a backup holds a comment that never ends, so its accounts cannot be read");
     };
+    // An entity could expand to markup this scan does not see.
+    if [&live, &target]
+        .iter()
+        .any(|xml| xml.contains("<!DOCTYPE") || xml.contains("<!ENTITY"))
+    {
+        return Err("a backup declares a document type, which OPNsense never writes");
+    }
     let live_access = own_access(&live, own_key);
     if live_access.is_empty() {
         return Err(
@@ -188,11 +202,11 @@ pub fn compare_own_access(
                     restoring it could lock the server out of the device",
         );
     }
-    let (live_users, target_users) = (users_by_name(&live), users_by_name(&target));
-    let mut names: Vec<String> = live_users
+    let (live_accounts, target_accounts) = (accounts_by_name(&live), accounts_by_name(&target));
+    let mut names: Vec<String> = live_accounts
         .keys()
-        .chain(target_users.keys())
-        .filter(|name| live_users.get(*name) != target_users.get(*name))
+        .chain(target_accounts.keys())
+        .filter(|name| live_accounts.get(*name) != target_accounts.get(*name))
         .cloned()
         .collect();
     names.sort();

@@ -158,6 +158,11 @@ pub struct RevertBackupArgs {
     /// save since the plan changes the newest backup and refuses the revert.
     #[serde(default)]
     pub expected_newest_backup: Option<String>,
+    /// `true` accepts a backup whose web interface settings differ from the
+    /// live ones (the plan's `web_access_changed`). The API uses the same
+    /// interface, so the server can lose the device once they take effect.
+    #[serde(default)]
+    pub allow_web_access_change: Option<bool>,
 }
 
 /// Said by the plan and the result: a revert rewrites the file only.
@@ -614,6 +619,14 @@ pub async fn revert_config_backup(
         return Err(OpnsenseError::with_device_text(
             format!("the newest backup is not {expected}; plan again"),
             &newest,
+        ));
+    }
+    if plan["web_access_changed"] == true && args.allow_web_access_change != Some(true) {
+        return Err(OpnsenseError::WriteRefused(
+            "the backup changes the web interface settings, which this server's own access \
+             depends on; read the plan's diff, then set allow_web_access_change to true to \
+             accept that"
+                .to_owned(),
         ));
     }
     let answer = client

@@ -720,6 +720,8 @@ async fn the_target_must_give_the_own_key_the_live_access() {
         live.replace("<apikeys>", "<apikeys></apikeys><!-- <apikeys>")
             .replace("</apikeys>\n<priv>", "</apikeys> -->\n<priv>"),
         format!("{live}<!-- never ends"),
+        // An entity could hide markup from the scan.
+        format!("<!DOCTYPE x [<!ENTITY e \"y\">]>{live}"),
         // The owner is disabled, expires differently, has another uid or privs.
         live.replace("<uid>7</uid>", "<uid>7</uid><disabled>1</disabled>"),
         live.replace("2030", "2031"),
@@ -769,6 +771,10 @@ async fn the_summary_names_changed_accounts_and_web_access() {
         .replace("<name>svc</name>", "<name>svc</name><descr>d</descr>");
     let summary = own_access_after(&live, &target).await.unwrap();
     assert_eq!(summary["accounts_changed"], json!(["amy", "svc", "zed"]));
+    // Another user joining a group is a change to the group.
+    let joined = live.replace("<member>3,7</member>", "<member>3,7,9</member>");
+    let summary_joined = own_access_after(&live, &joined).await.unwrap();
+    assert_eq!(summary_joined["accounts_changed"], json!(["group:g"]));
     assert_eq!(summary["web"], true);
     let same = own_access_after(&live, &live).await.unwrap();
     assert_eq!(same["accounts_changed"], json!([]));
@@ -915,4 +921,27 @@ async fn a_restore_that_cannot_be_read_back_succeeds_unverified_with_a_note() {
         result["note"].as_str().unwrap().contains("Check"),
         "{result}"
     );
+}
+
+#[tokio::test]
+async fn a_web_interface_change_needs_its_own_consent() {
+    let older = config_holding_own_key().replace("<system>", "<system><webgui>y</webgui>");
+    assert_ne!(older, config_holding_own_key());
+    let device = revert_device(older, reverted()).await;
+    let mut args = revert_args(OLDER, Some(true), Some(NEWER));
+    for consent in [None, Some(false)] {
+        args.allow_web_access_change = consent;
+        let error = revert_config_backup(&device.client, &args)
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("allow_web_access_change"),
+            "{error}"
+        );
+        assert!(writes(&device).is_empty());
+    }
+    args.allow_web_access_change = Some(true);
+    // The mock keeps serving the old configuration, so only the POST matters.
+    let _ = revert_config_backup(&device.client, &args).await;
+    assert_eq!(writes(&device).len(), 1);
 }

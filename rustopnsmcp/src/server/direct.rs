@@ -139,7 +139,9 @@ impl OpnsenseServer {
                        change set on the device is applying or has an open confirm window \
                        (check excepted), and for a while after a firmware job this server \
                        started. The tool starts a firmware job and returns without \
-                       awaiting it: plan again to read its progress. An update or upgrade \
+                       awaiting it: plan again to read its progress. The job looks the \
+                       repository up again when it starts, so it can install a newer \
+                       version than the plan showed: run check just before. An update or upgrade \
                        may reboot the device, and reboot does so at once, leaving it \
                        unreachable for a while. \
                        Output is redacted: values matching known secret patterns (API keys \
@@ -176,7 +178,9 @@ impl OpnsenseServer {
                        (any save since refuses it) and needs the server to run with \
                        --allow-direct-commit; there is no approval step and no automatic \
                        rollback. It is refused for a backup that would change this server's \
-                       own access (key, user id, disabled, expiry, privileges), for the \
+                       own access (key, user id, disabled, expiry, privileges), for one \
+                       that changes the web interface settings (web_access_changed) unless \
+                       allow_web_access_change is true, for the \
                        newest backup, while a change set on the device is applying or \
                        has an open confirm window, and for a while after a firmware job this \
                        server started. The result says whether the live \
