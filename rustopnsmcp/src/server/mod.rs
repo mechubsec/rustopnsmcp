@@ -115,14 +115,9 @@ pub struct OpnsenseServer {
     registry: Arc<DeviceRegistry>,
     /// Clients per device. `RwLock` allows rebuild on SIGHUP.
     clients: Arc<std::sync::RwLock<BTreeMap<String, OpnsenseClient>>>,
-    /// Operator choices from the command line.
-    ///
-    /// `inventory_readonly` gates `add_device` and `reload_devices` (Task
-    /// 16); `web_enabled_approver` gates the staged-action preview in change-set
-    /// status (Task 14). `direct_commit` is not yet read by any handler (a
-    /// later phase wires in commit-confirmed apply); `lab_mode` was the only
-    /// field read here, and Task 12 removed it from this struct now that the
-    /// coordinator is its sole holder.
+    /// Operator choices from the command line, read per call: the gates on
+    /// `add_device`, `reload_devices` and the staged-action preview, the
+    /// direct-commit policy, feed origins and the confirm-window settings.
     options: ServerOptions,
     /// The change-set lifecycle.
     ///
@@ -132,6 +127,9 @@ pub struct OpnsenseServer {
     coordinator: Arc<ChangesetCoordinator>,
     /// Why each open window's revert is failing, by change-set id, for status.
     confirm_failures: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
+    /// When this server started a firmware update, upgrade or reboot, by
+    /// device. In memory only: a restart forgets it. Shared by clones.
+    firmware_jobs: Arc<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>>,
     /// When this server was built, for `opnsmcp_status`.
     started: std::time::Instant,
     /// Tool router.
@@ -157,6 +155,7 @@ impl OpnsenseServer {
             options,
             coordinator,
             confirm_failures: Arc::default(),
+            firmware_jobs: Arc::default(),
             started: std::time::Instant::now(),
             tool_router: Self::opns_tool_router(),
         })

@@ -57,8 +57,11 @@ impl OpnsenseServer {
     /// the act under the device guard and lease.
     ///
     /// `excludes_change_sets` refuses the act while a change set on the device
-    /// is applying or in a confirm window. The IDS update and a firmware
-    /// `check` do not touch the configuration, so they skip it.
+    /// is applying or in a confirm window, or while a firmware job this server
+    /// started is still going. The IDS update and a firmware `check` do not
+    /// touch the configuration, so they skip both.
+    /// `starts_firmware_job` records the start of a firmware update, upgrade
+    /// or reboot, so later applies and reverts wait for it.
     #[allow(clippy::too_many_arguments)]
     async fn direct_device<PlanFn, PlanFut, ActFn, ActFut>(
         &self,
@@ -67,6 +70,7 @@ impl OpnsenseServer {
         device: &str,
         confirmed: bool,
         excludes_change_sets: bool,
+        starts_firmware_job: bool,
         plan: PlanFn,
         act: ActFn,
     ) -> CallToolResult
@@ -97,11 +101,32 @@ impl OpnsenseServer {
                  window open; confirm or cancel it first"
             ));
         }
+        if excludes_change_sets && let Err(refusal) = self.require_firmware_settled(device).await {
+            return tool_error(format!("{tool} {refusal}"));
+        }
         let _lease = match self.take_lease(device, tool).await {
             Ok(lease) => lease,
             Err(refusal) => return tool_error(refusal),
         };
-        respond::respond_device(tool, act(client).await)
+        if starts_firmware_job {
+            self.firmware_jobs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(device.to_owned(), std::time::Instant::now());
+        }
+        let result = act(client).await;
+        // A definite error means no job started; an unknown outcome may have.
+        if starts_firmware_job
+            && result
+                .as_ref()
+                .is_err_and(|error| !error.is_indeterminate())
+        {
+            self.firmware_jobs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(device);
+        }
+        respond::respond_device(tool, result)
     }
 }
 
@@ -118,7 +143,8 @@ impl OpnsenseServer {
                        action and needs the server to run with --allow-direct-commit; there \
                        is no approval step and no automatic rollback. It is refused while a \
                        change set on the device is applying or has an open confirm window \
-                       (check excepted). The tool starts a firmware job and returns without \
+                       (check excepted), and for a while after a firmware job this server \
+                       started. The tool starts a firmware job and returns without \
                        awaiting it: plan again to read its progress. An update or upgrade \
                        may reboot the device, and reboot does so at once, leaving it \
                        unreachable for a while. \
@@ -139,6 +165,7 @@ impl OpnsenseServer {
             &args.device,
             args.confirm == Some(true),
             args.action != firmware::FirmwareAction::Check,
+            args.action != firmware::FirmwareAction::Check,
             |client| async move { firmware::plan_firmware_action(&client, args).await },
             |client| async move { firmware::run_firmware_action(&client, args).await },
         )
@@ -156,8 +183,9 @@ impl OpnsenseServer {
                        --allow-direct-commit; there is no approval step and no automatic \
                        rollback. It is refused for a backup that would change this server's \
                        own access (key, user id, disabled, expiry, privileges), for the \
-                       newest backup, and while a change set on the device is applying or \
-                       has an open confirm window. The result says whether the live \
+                       newest backup, while a change set on the device is applying or \
+                       has an open confirm window, and for a while after a firmware job this \
+                       server started. The result says whether the live \
                        configuration was read back equal to the backup (verified). A revert restores \
                        config.xml but not running services: they keep their settings until \
                        each is reconfigured or the device reboots. \
@@ -178,6 +206,7 @@ impl OpnsenseServer {
             &args.device,
             args.confirm == Some(true),
             true,
+            false,
             |client| async move { backup::plan_config_revert(&client, args).await },
             |client| async move { backup::revert_config_backup(&client, args).await },
         )
@@ -211,6 +240,7 @@ impl OpnsenseServer {
             "update_opnsense_ids_rules",
             &args.device,
             args.confirm == Some(true),
+            false,
             false,
             |client| async move { ids::plan_ids_rules_update(&client, args).await },
             |client| async move { ids::update_ids_rules(&client, args).await },

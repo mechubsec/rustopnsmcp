@@ -38,6 +38,11 @@ pub struct ConfirmOptions {
     pub minute: Duration,
     /// The wait between revert attempts. 30 s; tests shorten it.
     pub retry: Duration,
+    /// How long after starting a firmware update, upgrade or reboot an apply
+    /// or config revert stays refused whatever the job lock says: the lock is
+    /// free between the job's end and the reboot taking the device down.
+    /// 60 s; tests shorten it.
+    pub firmware_settle: Duration,
 }
 
 impl Default for ConfirmOptions {
@@ -47,6 +52,7 @@ impl Default for ConfirmOptions {
             state_file_configured: false,
             minute: Duration::from_secs(60),
             retry: Duration::from_secs(30),
+            firmware_settle: Duration::from_secs(60),
         }
     }
 }
@@ -162,6 +168,7 @@ impl OpnsenseServer {
         device: &str,
     ) -> Result<(ChangeSetRecord, Option<DeviceLockGuard>), String> {
         let _guard = self.device_guard(device).await?;
+        self.require_firmware_settled(device).await?;
         let blocker = self
             .coordinator
             .change_sets()
@@ -193,6 +200,54 @@ impl OpnsenseServer {
             .await
             .map_err(|error| format!("apply refused ({}): {}", error.field(), error.message()))?;
         Ok((claimed, lease))
+    }
+
+    /// Refuse while a firmware update, upgrade or reboot this server started
+    /// on `device` may still be going; forget it once it has settled.
+    ///
+    /// Call under the device guard. A device with no such job costs no
+    /// request. Otherwise it needs `firmware_settle` to have passed and the
+    /// firmware job state to read `ready`; an unreadable state refuses, since
+    /// a rebooting device cannot answer. The job memory is lost on a restart.
+    pub(super) async fn require_firmware_settled(&self, device: &str) -> Result<(), String> {
+        let started = self
+            .firmware_jobs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(device)
+            .copied();
+        let Some(started) = started else {
+            return Ok(());
+        };
+        let refusal = |why: &str| {
+            format!(
+                "refused: a firmware job this server started on '{device}' {why}; wait for it                  to end, then plan again"
+            )
+        };
+        if started.elapsed() < self.options.confirm.firmware_settle {
+            return Err(refusal("was started moments ago and may still be running"));
+        }
+        let ready = match self.client_for(device) {
+            Ok(client) => client
+                .get(rustopnsmcp_core::endpoints::FIRMWARE_RUNNING)
+                .await
+                .ok()
+                .is_some_and(|running| {
+                    running.get("status").and_then(serde_json::Value::as_str) == Some("ready")
+                }),
+            Err(_) => false,
+        };
+        if !ready {
+            return Err(refusal(
+                "may still be running or the device is rebooting (its job state is not ready \
+                 or cannot be read)",
+            ));
+        }
+        self.firmware_jobs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(device);
+        Ok(())
     }
 
     /// Take the device's cross-process lease for `operation`, or refuse.

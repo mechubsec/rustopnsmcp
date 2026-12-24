@@ -352,6 +352,7 @@ impl Rig {
                 state_file_configured,
                 minute: Duration::from_secs(1),
                 retry: Duration::from_millis(100),
+                firmware_settle: Duration::from_millis(500),
                 ..ConfirmOptions::default()
             },
             direct_commit: mecmcp_audit::DirectCommitPolicy::new(allow_direct_commit),

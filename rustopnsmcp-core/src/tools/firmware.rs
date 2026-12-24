@@ -117,7 +117,8 @@ async fn read_state(client: &OpnsenseClient) -> Result<(String, Value), Opnsense
 /// The version `status` offers for `action`, or why it offers none.
 ///
 /// A minor update is offered only while `status` is `update`; its target is the
-/// new version of the core package (`product.product_id`) in `upgrade_packages`,
+/// new version of the core package (`product.product_id`) in `upgrade_packages`
+/// or `downgrade_packages`,
 /// or the installed version when the update changes only other packages. A
 /// major upgrade is offered only while `status` is `upgrade`; its target is
 /// `upgrade_major_version`. `check` and `reboot` have no target.
@@ -148,10 +149,10 @@ fn offered_target(
         FirmwareAction::Upgrade => text(status, "/upgrade_major_version"),
         _ => {
             let core = text(status, "/product/product_id");
-            let new_core = status
-                .get("upgrade_packages")
-                .and_then(Value::as_array)
-                .into_iter()
+            // A repository can offer an older core: that is a downgrade.
+            let new_core = ["upgrade_packages", "downgrade_packages"]
+                .iter()
+                .filter_map(|key| status.get(*key).and_then(Value::as_array))
                 .flatten()
                 .find(|package| core.is_some() && text(package, "/name") == core)
                 .and_then(|package| text(package, "/new_version"));

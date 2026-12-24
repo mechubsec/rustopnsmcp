@@ -335,3 +335,20 @@ async fn a_lost_answer_says_the_outcome_is_unknown_and_is_never_retried() {
         assert_eq!(writes(&device).len(), 1);
     }
 }
+
+#[tokio::test]
+async fn a_core_package_in_downgrade_packages_names_the_older_version_as_the_target() {
+    let status = json!({
+        "status": "update", "product": product(),
+        "upgrade_packages": [{"name": "curl", "new_version": "8.1"}],
+        "downgrade_packages": [
+            {"name": "opnsense", "current_version": "26.7.5_1", "new_version": "26.7.4"},
+        ],
+    });
+    let device = device("ready", status).await;
+    let plan = plan_firmware_action(&device.client, &args("update", None, None))
+        .await
+        .unwrap();
+    assert_eq!(plan["expected_target"], "26.7.4");
+    assert_eq!(plan["target_update"], "26.7.4");
+}

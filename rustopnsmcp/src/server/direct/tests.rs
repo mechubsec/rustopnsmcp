@@ -359,3 +359,98 @@ fn the_descriptions_state_what_a_confirm_does_and_does_not_give() {
         assert!(text.contains(extra), "{name} lacks {extra:?}: {text}");
     }
 }
+
+/// Whether a revert or an apply is refused for a firmware job right now.
+async fn refused_for_firmware(rig: &Rig, planned: &crate::server::confirm::tests::Planned) -> bool {
+    let (revert_error, _, revert_text) = rig
+        .call("revert_opnsense_config_backup", revert_args(NEWEST))
+        .await;
+    let (apply_error, _, apply_text) = rig.apply(planned, Some(0)).await;
+    let refused = |is_error: bool, text: &str| is_error && text.contains("firmware job");
+    assert_eq!(
+        refused(revert_error, &revert_text),
+        refused(apply_error, &apply_text),
+        "revert: {revert_text} / apply: {apply_text}"
+    );
+    refused(revert_error, &revert_text)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_apply_and_a_revert_wait_for_a_firmware_job_this_server_started() {
+    let rig = Rig::new_with(true, true).await;
+    let uuid = rig
+        .device
+        .add_rule(json!({"description": "original", "action": "pass"}));
+    serve_all(&rig.device);
+    let planned = rig.plan(vec![rename(&uuid, "changed")]).await;
+    // No job started here: no extra request to the firmware endpoints.
+    assert_eq!(rig.device.requests_to("/firmware/running"), 0);
+
+    let (is_error, _, text) = rig
+        .call("upgrade_opnsense_firmware", update_args("26.7.5_1"))
+        .await;
+    assert!(!is_error, "{text}");
+    let reads = rig.device.requests_to("/firmware/running");
+
+    // Within the settle time the lock is not even asked.
+    assert!(refused_for_firmware(&rig, &planned).await);
+    assert_eq!(rig.device.requests_to("/firmware/running"), reads);
+    assert_eq!(
+        rig.device.requests_to("revertBackup") + rig.device.writes(),
+        0
+    );
+
+    // Settled, but the lock is held or its state cannot be read.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    for state in [json!({"status": "busy"}), json!({})] {
+        rig.device.can(endpoints::FIRMWARE_RUNNING, state);
+        assert!(refused_for_firmware(&rig, &planned).await);
+    }
+    assert_eq!(
+        rig.device.requests_to("revertBackup") + rig.device.writes(),
+        0
+    );
+
+    // Ready again: the entry is dropped and the revert runs.
+    rig.device
+        .can(endpoints::FIRMWARE_RUNNING, json!({"status": "ready"}));
+    let (is_error, _, text) = rig
+        .call("revert_opnsense_config_backup", revert_args(NEWEST))
+        .await;
+    assert!(!is_error, "{text}");
+    let after = rig.device.requests_to("/firmware/running");
+    let (is_error, _, text) = rig.apply(&planned, Some(0)).await;
+    assert!(!is_error, "{text}");
+    assert_eq!(rig.device.requests_to("/firmware/running"), after);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_firmware_job_that_never_started_leaves_no_entry_but_an_unknown_outcome_does() {
+    let rig = Rig::new_with(true, true).await;
+    serve_all(&rig.device);
+    rig.device
+        .can(endpoints::FIRMWARE_UPDATE, json!({"status": "failure"}));
+    let (is_error, _, text) = rig
+        .call("upgrade_opnsense_firmware", update_args("26.7.5_1"))
+        .await;
+    assert!(is_error, "{text}");
+    let (is_error, _, text) = rig
+        .call("revert_opnsense_config_backup", revert_args(NEWEST))
+        .await;
+    assert!(!is_error, "{text}");
+
+    rig.device
+        .down
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (is_error, _, _) = rig
+        .call("upgrade_opnsense_firmware", update_args("26.7.5_1"))
+        .await;
+    assert!(is_error);
+    rig.device
+        .down
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let (is_error, _, text) = rig
+        .call("revert_opnsense_config_backup", revert_args(NEWEST))
+        .await;
+    assert!(is_error && text.contains("firmware job"), "{text}");
+}
