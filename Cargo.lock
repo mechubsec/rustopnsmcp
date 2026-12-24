@@ -2355,7 +2355,7 @@ dependencies = [
 
 [[package]]
 name = "rustopnsmcp"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2387,7 +2387,7 @@ dependencies = [
 
 [[package]]
 name = "rustopnsmcp-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64",
  "mecmcp-changeset",

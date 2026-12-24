@@ -10527,12 +10527,35 @@ interface change) are met and tested.
 **Owners:** security reviewer (review), release engineer (release), deploy engineer (deploy).
 **Gate (spec §4):** deployed and healthy.
 
-- [ ] P7.1 Write the detailed plan for this phase (writing-plans format) against the code as it stands after the previous gate, append it to this file, and get the reviewer's approval.
-- [ ] P7.2 Full security review (security reviewer): auth scopes; redaction of OPNsense secrets (API keys, PSKs, private keys, certificates, user hashes); change-set safety. No open High or Critical findings.
+- [x] P7.1 Write the detailed plan for this phase (writing-plans format) against the code as it stands after the previous gate, append it to this file, and get the reviewer's approval.
+- [x] P7.2 Full security review (security reviewer): auth scopes; redaction of OPNsense secrets (API keys, PSKs, private keys, certificates, user hashes); change-set safety. No open High or Critical findings.
 - [ ] P7.3 v1.0.0 release PR (release engineer): workspace version 1.0.0, `CHANGELOG.md`, `scripts/parity-check.sh --phase P7` and `scripts/check-mecmcp-pin.sh` green. The board approves the v1.0.0 tag; then the signed tag, and the image digest, signed tarball and SBOM verified through the mecmcp release workflows.
 - [ ] P7.4 Deploy to the `test-twoperson-opnsense` / `test-labmode-opnsense` pair (deploy engineer), with a smoke run of the fleet-meta tools and one alias change set on each.
 - [ ] P7.5 After the board's production approval, deploy `prod-opnsmcp` in lab mode (deploy engineer), and take a baseline snapshot before first start.
 - [ ] P7.6 The v1.0 gate report on the epic: what merged, the release artifacts, the deploy health, and the spec §1 done criteria checked off.
+
+### P7 — Detailed plan
+
+**Status:** written 2026-12-23 under the maintainer's instruction to complete the plan through P7. It did not get separate line-by-line approval. The tag and the production deploy each still need the board's approval; nothing in this plan stands in for it.
+
+**Decisions**
+
+- **D1 `--tool-mode` is not adopted.** It selects a compact set of dispatcher tools, and this server has none. The allowlist entry becomes `never`.
+- **D2 The review is done in two parts by independent subagents:** reads, authorization and change sets on `main` before P6, then the direct commits and leases in P6. A finding is closed by the reviewer re-reading the fix, not by its author.
+- **D3 The release is cut from the merge commit of the release PR**, with a signed annotated tag. `release-image.yml` runs on the tag. The tarball workflow runs when the GitHub release is published, so the release is published only after the tag is pushed.
+- **D4 No artifact is trusted until verified from outside the workflow:** cosign verification of both images and of the tarball bundle against the workflow identities in `guides/agent-install.md`, the checksum, and the SBOM.
+- **D5 The deployed binary is the released tarball**, installed with its own installer. The P3 to P6 rigs `test-twoperson-opns` and `test-labmode-opns` are the pair; they ran unreleased builds, so their state is purged first.
+
+**Tasks**
+
+- [x] **P7-A Review, first part.** Every read tool, authorization, change-set safety. One medium leak found and fixed (#98); no open High or Critical.
+- [x] **P7-B Review, second part.** Direct commits and leases, signed off once the fixes in #99 were in.
+- [x] **P7-C Release PR:** version 1.0.0, CHANGELOG, README and guide wording, allowlist entry; `parity-check --phase P7`, the pin check, the package built and smoke-tested locally.
+- [ ] **P7-D Prerequisites (maintainer):** the Docker Hub repository `mechub/rustopnsmcp`; the board's approval of the v1.0.0 tag.
+- [ ] **P7-E Tag and publish:** signed tag, image workflow, GitHub release, tarball workflow; verify per D4. After the first push the maintainer makes the GHCR package public.
+- [ ] **P7-F Test pair:** install the tarball on both rigs; on each, `opnsmcp_status`, `get_device_list`, `gather_device_facts`, and one alias change set applied and rolled back; on the two-person rig the approval comes from a second principal.
+- [ ] **P7-G Production:** after the board's approval, create `prod-opnsmcp`, record its address in the IPAM registry, snapshot it before first start, and deploy in lab mode.
+- [ ] **P7-H Gate report** on mecmcp#425.
 
 ---
 

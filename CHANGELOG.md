@@ -1,39 +1,14 @@
 # Changelog
 
 All notable changes to this project are recorded here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project will
-follow [Semantic Versioning](https://semver.org/) once it has a release. Nothing
-has been released yet, so everything is under Unreleased.
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
+follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Added
+## [1.0.0] - 2026-12-23
 
-- SIGHUP reloads the listener's TLS certificate and key, so a renewal no longer needs a
-  restart (mechubsec/mecmcp#697). New handshakes get the new pair and open connections
-  stay up. If the new pair is unusable the old one keeps serving and an error is logged.
-
-### Changed
-
-- Dependency: mecmcp v0.40.0 -> v0.41.0.
-
-### Security
-
-- Config backups and their diffs redact the firmware subscription key and the PPP SIM PIN.
-- `list_opnsense_interfaces` no longer returns the raw `config` and `carp` nodes, and
-  `get_opnsense_firmware_status` drops `product_license`.
-
-### Documentation
-
-- README: `Install with your agent` prompt and `guides/agent-install.md` (verified, user-approved install steps for an AI agent).
-
-### Changed
-
-- Test-only `rcgen` now uses aws-lc-rs, so `ring` is no longer in the dependency graph
-  and the only rustls provider is aws-lc-rs (TLS offers X25519MLKEM768 hybrid
-  post-quantum key exchange by default).
-- The container image runs on `distroless/base-nossl-debian13` instead of `cc-debian13`,
-  dropping libssl3t64 (unfixed CVE-2026-124709); the binary is rustls-only.
+The first release. It is verified live against OPNsense 26.7.5 only.
 
 ### Added
 
@@ -44,7 +19,8 @@ has been released yet, so everything is under Unreleased.
   approval step and no automatic rollback; the firmware and IDS jobs are started
   and not awaited; a config revert restores `config.xml` but not running
   services. Refused while a change set on the device is applying or in a confirm
-  window.
+  window. A revert is also refused if it would change this server's own access,
+  and needs `allow_web_access_change` if it changes the web interface settings.
 - `--device-lease-dir` (default `/var/lib/rustopnsmcp/device-leases`): a
   `mecmcp-device` lease per device, held by a confirmed direct commit, a
   change-set apply, a confirm or cancel of an open window, and the window's own
@@ -113,6 +89,9 @@ has been released yet, so everything is under Unreleased.
   workflow and Dependabot; a documentation gate (`scripts/check-docs.sh`).
 - `scripts/parity-check.sh`, the gate that compares this server with
   `rustjunosmcp`.
+- SIGHUP reloads the listener's TLS certificate and key, so a renewal no longer needs a
+  restart (mechubsec/mecmcp#697). New handshakes get the new pair and open connections
+  stay up. If the new pair is unusable the old one keeps serving and an error is logged.
 
 ### Changed
 
@@ -120,7 +99,7 @@ has been released yet, so everything is under Unreleased.
   Silicon pulls a native image instead of failing with `no matching manifest`
   (mechubsec/rustjunosmcp#648). Each platform builds on its own native runner.
 - All tool output goes through `mecmcp-redact`.
-- A single `mecmcp` pin is enforced in CI; the pin is now `v0.40.0`, and
+- A single `mecmcp` pin is enforced in CI; the pin is now `v0.41.0`, and
   `--lab-mode` is the flag shared by every mecmcp server.
 - Startup refusals converge on the shared validator's exit helper.
 - `BUILD-INFO` keeps `git_commit` a bare SHA and records a dirty tree in
@@ -137,6 +116,11 @@ has been released yet, so everything is under Unreleased.
 - `get_opnsense_system_status` is described as what 26.7 returns: an overall
   status code, a message and subsystem notices. Version and uptime come from
   `gather_device_facts`.
+- Test-only `rcgen` now uses aws-lc-rs, so `ring` is no longer in the dependency graph
+  and the only rustls provider is aws-lc-rs (TLS offers X25519MLKEM768 hybrid
+  post-quantum key exchange by default).
+- The container image runs on `distroless/base-nossl-debian13` instead of `cc-debian13`,
+  dropping libssl3t64 (unfixed CVE-2026-124709); the binary is rustls-only.
 
 ### Fixed
 
@@ -161,3 +145,10 @@ has been released yet, so everything is under Unreleased.
   answer read as "still there", so the rollback skipped it and reported success
   while the alias stayed deleted. A pre-image of a missing alias is now refused
   as not found.
+- Config backups and their diffs redact the firmware subscription key and the PPP SIM PIN.
+- `list_opnsense_interfaces` no longer returns the raw `config` and `carp` nodes, and
+  `get_opnsense_firmware_status` drops `product_license`.
+
+### Documentation
+
+- README: `Install with your agent` prompt and `guides/agent-install.md` (verified, user-approved install steps for an AI agent).

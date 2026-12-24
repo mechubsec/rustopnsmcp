@@ -32,7 +32,7 @@ flag|only-junos|--approver-require-auth-time|never|MEC-994/995 verified-approver
 flag|only-junos|--approver-role|never|MEC-994/995 verified-approver identity is a rustjunosmcp-only pilot (W8); not yet rolled out to other mechub servers
 flag|only-junos|--approver-replay-store|never|MEC-994/995 verified-approver identity is a rustjunosmcp-only pilot (W8); not yet rolled out to other mechub servers
 flag|only-junos|--require-verified-proposer|never|MEC-994/995 verified-approver identity is a rustjunosmcp-only pilot (W8); not yet rolled out to other mechub servers
-flag|only-junos|--tool-mode|P7|mecmcp_runtime::cli::ToolModeArgs already exists at the pinned mecmcp v0.30.1, but rustopnsmcp does not flatten it and has no compact tool set yet, so the flag is absent here, not ignored; decide at P7 whether to adopt it
+flag|only-junos|--tool-mode|never|selects a compact set of dispatcher tools; this server has none, so the flag would be accepted and ignored
 
 # --- subcommands ---
 

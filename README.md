@@ -49,10 +49,11 @@ Limits, stated plainly:
   a plan; with it, each needs `--allow-direct-commit`. Device leases in
   `--device-lease-dir` (default `/var/lib/rustopnsmcp/device-leases`) keep two
   servers from writing to one device at once.
+- The firmware actions `update`, `upgrade` and `reboot` have only been tested
+  against a mock device. `check` has run on a real one.
 - Virtual IPs in CARP mode cannot be changed, and outbound NAT only in hybrid or
   manual mode.
 - Automatic and legacy filter rules can be listed but not changed.
-- Not yet released.
 
 ### Tools
 
@@ -79,8 +80,7 @@ Install rustopnsmcp from https://github.com/mechubsec/rustopnsmcp by following g
 ```
 
 The agent never needs a secret in chat: you write the inventory and credential
-files yourself. Nothing has been released yet, so the prompt works once the
-first release is published; the agent stops if there is no release.
+files yourself.
 
 ## License
 
@@ -95,5 +95,5 @@ Licensed under [MIT](LICENSE).
 - [Audit records](docs/AUDIT.md): fields, device pseudonyms, key custody, evidence pipeline flags.
 - [Metrics](docs/METRICS.md): the `/metrics` endpoint and the series it returns.
 - [Threat model](docs/THREAT-MODEL.md): assets, trust boundaries, controls and limits.
-- [Changelog](CHANGELOG.md): what has changed, under Unreleased until the first release.
+- [Changelog](CHANGELOG.md): what has changed, by release.
 - [Contributing](CONTRIBUTING.md): the gates a change must pass and the public-repo rules.

@@ -12,7 +12,7 @@ Include what you'd include in a bug report — affected version, reproduction st
 
 ## Scope
 
-`rustopnsmcp` is an MCP server that authenticates to one or more OPNsense devices and exposes a curated, scoped set of tools over MCP, with authentication, transport, audit, and (from phase 2) change-control behavior supplied by the shared [`mecmcp`](https://github.com/mechubsec/mecmcp) crates. Phase 1 exposes read tools only. Vulnerability classes we especially want to hear about:
+`rustopnsmcp` is an MCP server that authenticates to one or more OPNsense devices and exposes a curated, scoped set of tools over MCP, with authentication, transport, audit, and change-control behavior supplied by the shared [`mecmcp`](https://github.com/mechubsec/mecmcp) crates. It has read tools, change sets for configuration writes, and direct-commit tools that are off by default. Vulnerability classes we especially want to hear about:
 
 - Anything that lets a caller exceed the scope granted to its token without going through the intended auth/scope checks
 - TLS or certificate-handling issues in the server's listener, or in its outbound connection to an OPNsense device
