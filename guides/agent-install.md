@@ -28,7 +28,7 @@ before you run it.
 | | |
 |---|---|
 | Repository | `mechubsec/rustopnsmcp` |
-| Release tag format | `vX.Y.Z`. **At the time this guide was written no release existed**; step 2 stops if there is none |
+| Release tag format | `vX.Y.Z`; step 2 stops if there is no release |
 | Tarball asset | `rustopnsmcp-v<version>-x86_64-unknown-linux-gnu.tar.gz` plus `.sha256` and `.cosign.bundle` (extracts to `rustopnsmcp-v<version>/`) |
 | Image | `ghcr.io/mechubsec/rustopnsmcp:<version>` (also `docker.io/mechub/rustopnsmcp`) |
 | Signing workflow (tarball) | `mechubsec/mecmcp/.github/workflows/reusable-sign-release-tarball.yml`, trigger `release` |
