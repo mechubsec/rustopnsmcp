@@ -10539,8 +10539,8 @@ interface change) are met and tested.
 - [x] P7.2 Full security review (security reviewer): auth scopes; redaction of OPNsense secrets (API keys, PSKs, private keys, certificates, user hashes); change-set safety. No open High or Critical findings.
 - [x] P7.3 v1.0.0 release PR (release engineer): workspace version 1.0.0, `CHANGELOG.md`, `scripts/parity-check.sh --phase P7` and `scripts/check-mecmcp-pin.sh` green. The board approves the v1.0.0 tag; then the signed tag, and the image digest, signed tarball and SBOM verified through the mecmcp release workflows.
 - [x] P7.4 Deploy to the `test-twoperson-opnsense` / `test-labmode-opnsense` pair (deploy engineer), with a smoke run of the fleet-meta tools and one alias change set on each.
-- [ ] P7.5 After the board's production approval, deploy `prod-opnsmcp` in lab mode (deploy engineer), and take a baseline snapshot before first start.
-- [ ] P7.6 The v1.0 gate report on the epic: what merged, the release artifacts, the deploy health, and the spec §1 done criteria checked off.
+- [x] P7.5 After the board's production approval, deploy `prod-opnsmcp` in lab mode (deploy engineer), and take a baseline snapshot before first start.
+- [x] P7.6 The v1.0 gate report on the epic: what merged, the release artifacts, the deploy health, and the spec §1 done criteria checked off.
 
 ### P7 — Detailed plan
 
@@ -10562,8 +10562,8 @@ interface change) are met and tested.
 - [x] **P7-D Prerequisites (maintainer):** the board's approval of the v1.0.0 tag (given 2026-12-23, once the repository exists); the Docker Hub repository `mechub/rustopnsmcp`.
 - [x] **P7-E Tag and publish:** signed tag, image workflow, GitHub release, tarball workflow; verify per D4. After the first push the maintainer makes the GHCR package public.
 - [x] **P7-F Test pair:** install the tarball on both rigs; on each, `opnsmcp_status`, `get_device_list`, `gather_device_facts`, and one alias change set applied and rolled back; on the two-person rig the approval comes from a second principal.
-- [ ] **P7-G Production:** after the board's approval, create `prod-opnsmcp`, record its address in the IPAM registry, snapshot it before first start, and deploy in lab mode.
-- [ ] **P7-H Gate report** on mecmcp#425.
+- [x] **P7-G Production:** after the board's approval, create `prod-opnsmcp`, record its address in the IPAM registry, snapshot it before first start, and deploy in lab mode.
+- [x] **P7-H Gate report** on mecmcp#425.
 
 **Release and test pair, 2026-12-24.** The signed tag `v1.0.0` points at `697418b`, the
 commit the live suites ran on. Two dependency updates merged after it are not in the release.
@@ -10579,6 +10579,18 @@ commit the live suites ran on. Two dependency updates merged after it are not in
   installed, which is true since the lab rollback; both had passed with it installed.
 - An alias was created and removed again through change sets on both rigs. On the two-person
   rig a second principal approved. The device ended at its baseline fingerprint.
+
+**Production, 2026-12-24, approved by the maintainer.** `prod-opnsmcp` runs the binary from
+the released tarball in lab mode, over TLS, and manages opnsense-lab only.
+`--allow-direct-commit` is off. It was snapshotted before the guest first started and again
+before the service did.
+
+- 38 reads (the two FRR reads were left out), the 18-call alias flow and the smoke calls
+  passed. A confirmed firmware call was refused with direct commits disabled.
+- A call without a token got 401, and so did a revoked token. A wrong host name got 421.
+- The service came back after a guest reboot, and the certificate renewal passed a dry run.
+- The lab-mode waiver is on the change set and in its status. The audit log does not carry
+  it, so an audit reader has to look the change set up.
 
 ---
 
