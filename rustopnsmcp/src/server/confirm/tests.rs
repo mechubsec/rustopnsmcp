@@ -222,7 +222,10 @@ pub(crate) async fn start_mock() -> (Arc<DeviceState>, u16, String) {
                 let method = words.next().unwrap_or_default().to_owned();
                 let path = words.next().unwrap_or_default().to_owned();
                 state.seen.lock().unwrap().push((method, path.clone()));
-                if path.contains("/setRule/") || path.contains("/firmware/") {
+                if ["/setRule/", "/firmware/", "/revertBackup/"]
+                    .iter()
+                    .any(|slow| path.contains(slow))
+                {
                     let delay = state.set_rule_delay_ms.load(Ordering::SeqCst) as u64;
                     tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                 }

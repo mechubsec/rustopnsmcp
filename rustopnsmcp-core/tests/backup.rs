@@ -749,6 +749,12 @@ async fn the_target_must_give_the_own_key_the_live_access() {
         "<member>3</member><member>7</member>",
     );
     assert!(own_access_after(&live, &repeated).await.is_ok());
+    // OPNsense splits each priv on commas, so this grants the same.
+    let listed = live.replace(
+        "<priv>page-a</priv><priv>page-b</priv>",
+        "<priv>page-b,page-a</priv>",
+    );
+    assert!(own_access_after(&live, &listed).await.is_ok());
 }
 
 #[tokio::test]

@@ -239,18 +239,18 @@ async fn an_apply_cannot_start_while_a_direct_commit_runs() {
     let uuid = rig
         .device
         .add_rule(json!({"description": "original", "action": "pass"}));
-    serve_firmware(&rig.device);
+    serve_all(&rig.device);
     let planned = rig.plan(vec![rename(&uuid, "changed")]).await;
-    // The firmware POST takes 600 ms to answer.
+    // The revert POST takes 600 ms to answer.
     rig.device
         .set_rule_delay_ms
         .store(600, std::sync::atomic::Ordering::SeqCst);
 
     let rig = std::sync::Arc::new(rig);
-    let upgrading = {
+    let reverting = {
         let rig = std::sync::Arc::clone(&rig);
         tokio::spawn(async move {
-            rig.call("upgrade_opnsense_firmware", update_args("26.7.5_1"))
+            rig.call("revert_opnsense_config_backup", revert_args(NEWEST))
                 .await
         })
     };
@@ -274,9 +274,9 @@ async fn an_apply_cannot_start_while_a_direct_commit_runs() {
         })
     };
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(rig.device.writes(), 0, "the apply wrote during the upgrade");
+    assert_eq!(rig.device.writes(), 0, "the apply wrote during the revert");
 
-    let (is_error, _, text) = upgrading.await.unwrap();
+    let (is_error, _, text) = reverting.await.unwrap();
     assert!(!is_error, "{text}");
     let (is_error, _, text) = applying.await.unwrap();
     assert!(!is_error, "{text}");
@@ -390,17 +390,8 @@ async fn an_apply_and_a_revert_wait_for_a_firmware_job_this_server_started() {
         .call("upgrade_opnsense_firmware", update_args("26.7.5_1"))
         .await;
     assert!(!is_error, "{text}");
-    let reads = rig.device.requests_to("/firmware/running");
 
-    // Within the settle time the lock is not even asked.
-    assert!(refused_for_firmware(&rig, &planned).await);
-    assert_eq!(rig.device.requests_to("/firmware/running"), reads);
-    assert_eq!(
-        rig.device.requests_to("revertBackup") + rig.device.writes(),
-        0
-    );
-
-    // Settled, but the lock is held or its state cannot be read.
+    // A job longer than the settle time: the lock is held, or cannot be read.
     tokio::time::sleep(Duration::from_millis(600)).await;
     for state in [json!({"status": "busy"}), json!({})] {
         rig.device.can(endpoints::FIRMWARE_RUNNING, state);
@@ -411,9 +402,17 @@ async fn an_apply_and_a_revert_wait_for_a_firmware_job_this_server_started() {
         0
     );
 
-    // Ready again: the entry is dropped and the revert runs.
+    // The lock is free, but a reboot may follow the end of the job.
     rig.device
         .can(endpoints::FIRMWARE_RUNNING, json!({"status": "ready"}));
+    assert!(refused_for_firmware(&rig, &planned).await);
+    assert_eq!(
+        rig.device.requests_to("revertBackup") + rig.device.writes(),
+        0
+    );
+
+    // Still ready a settle time later: the entry is dropped and the revert runs.
+    tokio::time::sleep(Duration::from_millis(600)).await;
     let (is_error, _, text) = rig
         .call("revert_opnsense_config_backup", revert_args(NEWEST))
         .await;

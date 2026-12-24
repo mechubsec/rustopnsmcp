@@ -32,7 +32,7 @@
    "expected_target": "0.0.0"
   },
   "expect": "error",
-  "error_contains": "does not offer"
+  "error_contains": "plan again"
  },
  {
   "name": "IDS update with no ruleset enabled",

@@ -143,9 +143,10 @@ apply waits while one of these runs. A firmware `check` and the IDS update do
 not touch the configuration, so a change set does not block them.
 
 After a firmware `update`, `upgrade` or `reboot` this server started, an apply
-or a config revert on that device is refused until 60 seconds have passed and
-the firmware job state reads `ready`; a state that cannot be read (a rebooting
-device) refuses too. A device this server started no job on sees no extra
+or a config revert on that device is refused until the firmware job state reads
+`ready` twice, at least 60 seconds apart. The first call after the job ends is
+therefore refused and starts that wait; a state that cannot be read (a rebooting
+device) refuses too and starts it again. A device this server started no job on sees no extra
 request. The firmware launcher holds its lock only while the job script runs:
 the script reboots with `rc.reboot` and exits, so the lock is free while the
 shutdown is under way, and `reboot` takes no lock at all. The 60 seconds cover

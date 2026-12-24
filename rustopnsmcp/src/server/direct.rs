@@ -109,10 +109,7 @@ impl OpnsenseServer {
             Err(refusal) => return tool_error(refusal),
         };
         if starts_firmware_job {
-            self.firmware_jobs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(device.to_owned(), std::time::Instant::now());
+            self.firmware_jobs().insert(device.to_owned(), None);
         }
         let result = act(client).await;
         // A definite error means no job started; an unknown outcome may have.
@@ -121,10 +118,7 @@ impl OpnsenseServer {
                 .as_ref()
                 .is_err_and(|error| !error.is_indeterminate())
         {
-            self.firmware_jobs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .remove(device);
+            self.firmware_jobs().remove(device);
         }
         respond::respond_device(tool, result)
     }

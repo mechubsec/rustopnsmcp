@@ -108,6 +108,9 @@ impl Default for ServerOptions {
     }
 }
 
+/// Per device, when a call first saw its firmware job finished, or `None`.
+pub(super) type FirmwareJobs = std::collections::HashMap<String, Option<std::time::Instant>>;
+
 /// The OPNsense MCP server.
 #[derive(Clone)]
 pub struct OpnsenseServer {
@@ -127,9 +130,9 @@ pub struct OpnsenseServer {
     coordinator: Arc<ChangesetCoordinator>,
     /// Why each open window's revert is failing, by change-set id, for status.
     confirm_failures: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
-    /// When this server started a firmware update, upgrade or reboot, by
-    /// device. In memory only: a restart forgets it. Shared by clones.
-    firmware_jobs: Arc<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>>,
+    /// Firmware updates, upgrades and reboots this server started. In memory
+    /// only: a restart forgets them. Shared by clones.
+    firmware_jobs: Arc<std::sync::Mutex<FirmwareJobs>>,
     /// When this server was built, for `opnsmcp_status`.
     started: std::time::Instant,
     /// Tool router.

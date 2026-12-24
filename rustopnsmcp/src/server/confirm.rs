@@ -38,8 +38,8 @@ pub struct ConfirmOptions {
     pub minute: Duration,
     /// The wait between revert attempts. 30 s; tests shorten it.
     pub retry: Duration,
-    /// How long after starting a firmware update, upgrade or reboot an apply
-    /// or config revert stays refused whatever the job lock says: the lock is
+    /// How long an apply or config revert stays refused after a firmware
+    /// update, upgrade or reboot is first seen to have ended: the job lock is
     /// free between the job's end and the reboot taking the device down.
     /// 60 s; tests shorten it.
     pub firmware_settle: Duration,
@@ -206,48 +206,50 @@ impl OpnsenseServer {
     /// on `device` may still be going; forget it once it has settled.
     ///
     /// Call under the device guard. A device with no such job costs no
-    /// request. Otherwise it needs `firmware_settle` to have passed and the
-    /// firmware job state to read `ready`; an unreadable state refuses, since
-    /// a rebooting device cannot answer. The job memory is lost on a restart.
+    /// request. Otherwise the job state must read `ready` now and must have
+    /// done so `firmware_settle` ago, when a call first saw it: a job can run
+    /// for minutes, and the reboot follows its end. An unreadable state starts
+    /// the wait again, since a rebooting device cannot answer.
     pub(super) async fn require_firmware_settled(&self, device: &str) -> Result<(), String> {
-        let started = self
-            .firmware_jobs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(device)
-            .copied();
-        let Some(started) = started else {
+        let Some(ready_since) = self.firmware_jobs().get(device).copied() else {
             return Ok(());
         };
-        let refusal = |why: &str| {
-            format!(
-                "refused: a firmware job this server started on '{device}' {why}; wait for it                  to end, then plan again"
-            )
-        };
-        if started.elapsed() < self.options.confirm.firmware_settle {
-            return Err(refusal("was started moments ago and may still be running"));
-        }
         let ready = match self.client_for(device) {
             Ok(client) => client
                 .get(rustopnsmcp_core::endpoints::FIRMWARE_RUNNING)
                 .await
-                .ok()
-                .is_some_and(|running| {
+                .is_ok_and(|running| {
                     running.get("status").and_then(serde_json::Value::as_str) == Some("ready")
                 }),
             Err(_) => false,
         };
         if !ready {
-            return Err(refusal(
-                "may still be running or the device is rebooting (its job state is not ready \
-                 or cannot be read)",
+            self.firmware_jobs().insert(device.to_owned(), None);
+            return Err(format!(
+                "refused: a firmware job this server started on '{device}' may still be running, \
+                 or the device is rebooting (its job state is not ready or cannot be read); try \
+                 again when it is back"
             ));
         }
+        let settle = self.options.confirm.firmware_settle;
+        let since = ready_since.unwrap_or_else(std::time::Instant::now);
+        if ready_since.is_none() || since.elapsed() < settle {
+            self.firmware_jobs().insert(device.to_owned(), Some(since));
+            return Err(format!(
+                "refused: a firmware job this server started on '{device}' has only just been \
+                 seen to end and a reboot may follow; try again in {} seconds",
+                settle.saturating_sub(since.elapsed()).as_secs() + 1
+            ));
+        }
+        self.firmware_jobs().remove(device);
+        Ok(())
+    }
+
+    /// The firmware jobs this server started, by device.
+    pub(super) fn firmware_jobs(&self) -> std::sync::MutexGuard<'_, super::FirmwareJobs> {
         self.firmware_jobs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(device);
-        Ok(())
     }
 
     /// Take the device's cross-process lease for `operation`, or refuse.

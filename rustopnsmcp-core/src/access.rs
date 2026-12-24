@@ -81,6 +81,20 @@ fn values(block: &str, tag: &str) -> Vec<String> {
     found
 }
 
+/// Every privilege in `block`'s `<priv>` elements, each of which can hold a
+/// comma list: OPNsense splits them, so order and grouping mean nothing.
+fn privileges(block: &str) -> Vec<String> {
+    let mut found: Vec<String> = values(block, "priv")
+        .iter()
+        .flat_map(|list| list.split(','))
+        .map(|privilege| privilege.trim().to_owned())
+        .filter(|privilege| !privilege.is_empty())
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
 /// The access of every user whose `apikeys` hold `own_key`.
 fn own_access(xml: &str, own_key: &str) -> Vec<Access> {
     let groups = elements(xml, "group");
@@ -97,14 +111,14 @@ fn own_access(xml: &str, own_key: &str) -> Vec<Access> {
                         .flat_map(|members| members.split(','))
                         .any(|member| uid.iter().any(|own| own == member.trim()))
                 })
-                .flat_map(|group| values(group, "priv"))
+                .flat_map(|group| privileges(group))
                 .collect();
             group_privs.sort();
             group_privs.dedup();
             Access {
                 disabled: values(user, "disabled"),
                 expires: values(user, "expires"),
-                privs: values(user, "priv"),
+                privs: privileges(user),
                 uid,
                 group_privs,
             }
