@@ -5,6 +5,7 @@
 //! (plan P4 D2): a line passes only if it is a complete recognised form whose
 //! text is plainly harmless, and every other line's content is replaced.
 
+use crate::access::{AccessSummary, without_revision};
 use crate::client::OpnsenseClient;
 use crate::endpoints;
 use crate::error::OpnsenseError;
@@ -496,12 +497,13 @@ fn unescape(text: &str) -> String {
     out
 }
 
-/// Refuse a revert that is unknown, a no-op, or would lock this server out.
-/// Returns the newest backup's id.
+/// Refuse a revert that is unknown, a no-op, or would change this server's
+/// access. Returns the newest backup's id and what else the revert changes
+/// about accounts and web access.
 async fn require_revertable(
     client: &OpnsenseClient,
     backup: &str,
-) -> Result<String, OpnsenseError> {
+) -> Result<(String, AccessSummary), OpnsenseError> {
     validate_backup_id(backup)?;
     let ids: Vec<String> = backup_items(client)
         .await?
@@ -522,19 +524,17 @@ async fn require_revertable(
             "{backup} is already the newest backup, which is the live configuration"
         )));
     }
-    let body = client
+    let target = client
         .get_text(&endpoints::config_backup_download(backup))
         .await?;
-    if body.trim().is_empty() {
+    if target.trim().is_empty() {
         return Err(OpnsenseError::Malformed(format!("{backup} is empty")));
     }
-    if !client.holds_own_api_key(&body) {
-        return Err(OpnsenseError::WriteRefused(format!(
-            "{backup} does not hold this server's API key, so restoring it would lock the \
-             server out of the device"
-        )));
-    }
-    Ok(newest.clone())
+    let live = client
+        .get_text(&endpoints::config_backup_download(newest))
+        .await?;
+    let summary = client.own_access_after(&live, &target)?;
+    Ok((newest.clone(), summary))
 }
 
 /// `revert_opnsense_config_backup` without `confirm`: the redacted diff from
@@ -543,13 +543,13 @@ async fn require_revertable(
 ///
 /// # Errors
 /// [`OpnsenseError::WriteRefused`] for an unknown backup, the newest backup, or
-/// one without this server's API key; the errors of [`config_backup_diff`]
+/// one that would change this server's access; the errors of [`config_backup_diff`]
 /// when a side cannot be diffed safely.
 pub async fn plan_config_revert(
     client: &OpnsenseClient,
     args: &RevertBackupArgs,
 ) -> Result<serde_json::Value, OpnsenseError> {
-    let newest = require_revertable(client, &args.backup).await?;
+    let (newest, access) = require_revertable(client, &args.backup).await?;
     let diff = config_backup_diff(
         client,
         &BackupDiffArgs {
@@ -560,13 +560,19 @@ pub async fn plan_config_revert(
         },
     )
     .await?;
-    Ok(serde_json::json!({
+    let mut plan = serde_json::json!({
         "backup": args.backup,
         "newest_backup": newest,
         "server_keeps_access": true,
+        "accounts_changed": access.accounts_changed,
+        "web_access_changed": access.web_access_changed,
         "diff": diff,
         "scope": REVERT_SCOPE,
-    }))
+    });
+    if access.accounts_changed_total > access.accounts_changed.len() {
+        plan["accounts_changed_total"] = access.accounts_changed_total.into();
+    }
+    Ok(plan)
 }
 
 /// `revert_opnsense_config_backup` with `confirm: true`: restore the backup.
@@ -579,7 +585,8 @@ pub async fn plan_config_revert(
 /// [`OpnsenseError::WriteRefused`] when `confirm` is not `true`,
 /// `expected_newest_backup` is missing or no longer the newest, the plan's
 /// refusals apply, or the device answers anything but `reverted`;
-/// [`OpnsenseError::OutcomeUnknown`] when the answer is lost.
+/// [`OpnsenseError::OutcomeUnknown`] when the answer is lost or the live
+/// configuration after a `reverted` answer is not the requested backup.
 pub async fn revert_config_backup(
     client: &OpnsenseClient,
     args: &RevertBackupArgs,
@@ -595,7 +602,13 @@ pub async fn revert_config_backup(
             "expected_newest_backup is required, from the plan's newest_backup".to_owned(),
         ));
     };
-    let newest = require_revertable(client, &args.backup).await?;
+    // The plan runs every check the plan shows, including the safe-diff refusal.
+    let plan = plan_config_revert(client, args).await?;
+    let newest = plan
+        .get("newest_backup")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| OpnsenseError::Malformed("the plan has no newest backup".to_owned()))?
+        .to_owned();
     if newest != expected {
         return Err(OpnsenseError::WriteRefused(format!(
             "the newest backup is now {newest}, not {expected}; plan again"
@@ -623,11 +636,50 @@ pub async fn revert_config_backup(
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned)
     });
-    Ok(serde_json::json!({
+    // `revertBackupAction` answers `reverted` even when the restore failed and
+    // the device kept its old configuration, so read the live one back.
+    let verified = match &new_newest {
+        Some(live_id) => live_matches_backup(client, live_id, &args.backup).await,
+        None => None,
+    };
+    if verified == Some(false) {
+        return Err(OpnsenseError::OutcomeUnknown(
+            "the device answered reverted but its live configuration is not the requested \
+             backup"
+                .to_owned(),
+        ));
+    }
+    let mut result = serde_json::json!({
         "status": "reverted",
         "backup": args.backup,
         "previous_newest_backup": newest,
         "newest_backup": new_newest,
+        "verified": verified == Some(true),
         "scope": REVERT_SCOPE,
-    }))
+    });
+    if verified.is_none() {
+        result["note"] = "The live configuration could not be read back to confirm the \
+            restore. Check it with get_opnsense_config_backup_diff."
+            .into();
+    }
+    Ok(result)
+}
+
+/// Whether the backup `live_id` equals `requested`, ignoring the top-level
+/// `<revision>` block. `None` when either cannot be read or compared.
+async fn live_matches_backup(
+    client: &OpnsenseClient,
+    live_id: &str,
+    requested: &str,
+) -> Option<bool> {
+    validate_backup_id(live_id).ok()?;
+    let live = client
+        .get_text(&endpoints::config_backup_download(live_id))
+        .await
+        .ok()?;
+    let wanted = client
+        .get_text(&endpoints::config_backup_download(requested))
+        .await
+        .ok()?;
+    Some(without_revision(&live)? == without_revision(&wanted)?)
 }

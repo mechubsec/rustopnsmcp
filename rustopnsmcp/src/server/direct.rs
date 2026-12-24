@@ -154,9 +154,11 @@ impl OpnsenseServer {
                        true restores the backup, needs expected_newest_backup from the plan \
                        (any save since refuses it) and needs the server to run with \
                        --allow-direct-commit; there is no approval step and no automatic \
-                       rollback. It is refused for a backup that does not hold this server's \
-                       API key, for the newest backup, and while a change set on the device \
-                       is applying or has an open confirm window. A revert restores \
+                       rollback. It is refused for a backup that would change this server's \
+                       own access (key, user id, disabled, expiry, privileges), for the \
+                       newest backup, and while a change set on the device is applying or \
+                       has an open confirm window. The result says whether the live \
+                       configuration was read back equal to the backup (verified). A revert restores \
                        config.xml but not running services: they keep their settings until \
                        each is reconfigured or the device reboots. \
                        Output is redacted: values matching known secret patterns (API keys \

@@ -12,6 +12,10 @@ use std::time::Duration;
 const OLDER: &str = "config-1700000000.1.xml";
 const NEWEST: &str = "config-1700000100.2.xml";
 
+/// The mock device's API key is `test-key`.
+const BACKUP_BODY: &str = "<opnsense><user><name>root</name><uid>0</uid>\
+    <apikeys>test-key|hash</apikeys></user></opnsense>";
+
 fn serve_firmware(device: &DeviceState) {
     device.can(endpoints::FIRMWARE_RUNNING, json!({"status": "ready"}));
     device.can(
@@ -37,12 +41,13 @@ fn serve_backups(device: &DeviceState) {
     );
     device.can(
         &endpoints::config_backup_download(OLDER),
-        // The mock device's API key is `test-key`.
-        json!("<opnsense><apikeys>test-key|hash</apikeys></opnsense>"),
+        json!(BACKUP_BODY),
     );
     device.can(
         &endpoints::config_backup_download(NEWEST),
-        json!("<opnsense></opnsense>"),
+        // The mock lists the same newest backup after a revert, so reading
+        // it back must equal the restored one.
+        json!(BACKUP_BODY),
     );
     device.can(
         &endpoints::config_backup_diff(NEWEST, OLDER),

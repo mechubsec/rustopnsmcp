@@ -215,6 +215,21 @@ impl OpnsenseClient {
         !own.is_empty() && listed_api_keys(config_xml).any(|listed| listed == own)
     }
 
+    /// Whether restoring `target` keeps this client's access as `live` gives
+    /// it, and what else differs (see [`crate::access::compare_own_access`]).
+    /// The key is never returned or logged.
+    ///
+    /// # Errors
+    /// [`OpnsenseError::WriteRefused`] with a reason that names no key or text.
+    pub fn own_access_after(
+        &self,
+        live: &str,
+        target: &str,
+    ) -> Result<crate::access::AccessSummary, OpnsenseError> {
+        crate::access::compare_own_access(self.api_key.expose(), live, target)
+            .map_err(|reason| OpnsenseError::WriteRefused(reason.to_owned()))
+    }
+
     fn upstream_error(status: u16, body: &[u8]) -> OpnsenseError {
         let sanitized = crate::error::sanitize_detail(&String::from_utf8_lossy(body));
         let detail = mecmcp_redact::redact_text(&sanitized);
@@ -415,7 +430,7 @@ impl OpnsenseClient {
 }
 
 /// The key ids inside every `apikeys` element of a config.xml body.
-fn listed_api_keys(config_xml: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn listed_api_keys(config_xml: &str) -> impl Iterator<Item = &str> {
     const OPEN: &str = "<apikeys";
     const CLOSE: &str = "</apikeys>";
     let mut rest = config_xml;

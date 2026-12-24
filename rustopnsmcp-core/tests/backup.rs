@@ -580,6 +580,18 @@ async fn a_revert_posts_once_and_returns_the_new_newest_backup() {
             ep::config_backup_download(OLDER).as_str(),
             Reply::Text(config_holding_own_key()),
         ),
+        (
+            ep::config_backup_download(NEWER).as_str(),
+            Reply::Text(config_holding_own_key()),
+        ),
+        (
+            ep::config_backup_download(THIRD).as_str(),
+            Reply::Text(config_holding_own_key()),
+        ),
+        (
+            ep::config_backup_diff(NEWER, OLDER).as_str(),
+            Reply::Json(json!({"items": ["--- a", "+++ b"]})),
+        ),
         (revert_path.as_str(), reverted()),
     ])
     .await;
@@ -587,6 +599,7 @@ async fn a_revert_posts_once_and_returns_the_new_newest_backup() {
         .await
         .unwrap();
     assert_eq!(result["status"], "reverted");
+    assert_eq!(result["verified"], true);
     assert_eq!(result["previous_newest_backup"], NEWER);
     assert_eq!(result["newest_backup"], THIRD);
     assert!(
@@ -631,4 +644,266 @@ async fn a_lost_revert_answer_says_the_outcome_is_unknown_and_is_never_retried()
     assert!(matches!(error, OpnsenseError::OutcomeUnknown(_)), "{error}");
     assert!(error.to_string().contains("plan again"), "{error}");
     assert_eq!(writes(&device).len(), 1);
+}
+
+// ---- the confirmed path runs the plan's checks ---------------------------
+
+#[tokio::test]
+async fn confirm_with_cdata_on_either_side_sends_no_post() {
+    let cdata = format!("{}<!-- -->\n<x><![CDATA[a]]></x>", config_holding_own_key());
+    for (older_body, newer_body) in [
+        (cdata.clone(), config_holding_own_key()),
+        (config_holding_own_key(), cdata.clone()),
+    ] {
+        let revert_path = ep::config_backup_revert(OLDER);
+        let device = mock(vec![
+            (ep::CONFIG_BACKUPS, listing()),
+            (
+                ep::config_backup_download(OLDER).as_str(),
+                Reply::Text(older_body),
+            ),
+            (
+                ep::config_backup_download(NEWER).as_str(),
+                Reply::Text(newer_body),
+            ),
+            (revert_path.as_str(), reverted()),
+        ])
+        .await;
+        let error =
+            revert_config_backup(&device.client, &revert_args(OLDER, Some(true), Some(NEWER)))
+                .await
+                .unwrap_err();
+        assert!(matches!(error, OpnsenseError::Malformed(_)), "{error}");
+        assert!(writes(&device).is_empty());
+    }
+}
+
+// ---- the server's own access ---------------------------------------------
+
+/// A config with one user holding `OWN_KEY` and one group.
+fn account_config(user_extra: &str, group_extra: &str, web: &str) -> String {
+    format!(
+        "<opnsense>\n<system>\n<webgui>{web}</webgui>\n<user>\n<name>svc</name>\n<uid>7</uid>\n\
+         <apikeys>{OWN_KEY}|MARKHASH</apikeys>\n{user_extra}</user>\n\
+         <group><name>g</name><member>3,7</member>{group_extra}</group>\n</system>\n</opnsense>\n"
+    )
+}
+
+async fn own_access_after(live: &str, target: &str) -> Result<Value, String> {
+    let device = mock(vec![]).await;
+    device
+        .client
+        .own_access_after(live, target)
+        .map(|summary| {
+            json!({
+                "accounts_changed": summary.accounts_changed,
+                "total": summary.accounts_changed_total,
+                "web": summary.web_access_changed,
+            })
+        })
+        .map_err(|error| error.to_string())
+}
+
+#[tokio::test]
+async fn the_target_must_give_the_own_key_the_live_access() {
+    let live = account_config(
+        "<priv>page-a</priv><priv>page-b</priv><expires>2030</expires>",
+        "<priv>page-g</priv>",
+        "x",
+    );
+    assert!(own_access_after(&live, &live).await.is_ok());
+    let refused = [
+        // The key is only in a comment, or the comment never ends.
+        live.replace("<apikeys>", "<apikeys></apikeys><!-- <apikeys>")
+            .replace("</apikeys>\n<priv>", "</apikeys> -->\n<priv>"),
+        format!("{live}<!-- never ends"),
+        // The owner is disabled, expires differently, has another uid or privs.
+        live.replace("<uid>7</uid>", "<uid>7</uid><disabled>1</disabled>"),
+        live.replace("2030", "2031"),
+        live.replace("<uid>7</uid>", "<uid>8</uid>"),
+        live.replace("<priv>page-b</priv>", ""),
+        live.replace(
+            "<priv>page-a</priv>",
+            "<priv>page-a</priv><priv>page-c</priv>",
+        ),
+        // The group's privileges, or the owner's membership, changed.
+        live.replace("<priv>page-g</priv>", "<priv>page-h</priv>"),
+        live.replace("<member>3,7</member>", "<member>3</member>"),
+    ];
+    for target in &refused {
+        let error = own_access_after(&live, target).await.unwrap_err();
+        assert!(
+            !error.contains(OWN_KEY) && !error.contains("MARK"),
+            "{error}"
+        );
+    }
+    // Live without the key, or with it only in a comment, cannot be compared.
+    assert!(own_access_after(&refused[0], &live).await.is_err());
+    assert!(own_access_after("<opnsense/>", &live).await.is_err());
+    // A group listing the uid in repeated tags counts like a comma list.
+    let repeated = live.replace(
+        "<member>3,7</member>",
+        "<member>3</member><member>7</member>",
+    );
+    assert!(own_access_after(&live, &repeated).await.is_ok());
+}
+
+#[tokio::test]
+async fn the_summary_names_changed_accounts_and_web_access() {
+    let live = account_config("", "", "x");
+    let target = live
+        .replace("<webgui>x", "<webgui>y")
+        .replace(
+            "</system>",
+            "<user><name>zed</name></user><user><name>amy</name></user></system>",
+        )
+        .replace("<name>svc</name>", "<name>svc</name><descr>d</descr>");
+    let summary = own_access_after(&live, &target).await.unwrap();
+    assert_eq!(summary["accounts_changed"], json!(["amy", "svc", "zed"]));
+    assert_eq!(summary["web"], true);
+    let same = own_access_after(&live, &live).await.unwrap();
+    assert_eq!(same["accounts_changed"], json!([]));
+    assert_eq!(same["web"], false);
+    // Indentation alone changes nothing.
+    let indented = live.replace("<name>svc", "  <name>svc");
+    assert_eq!(
+        own_access_after(&live, &indented).await.unwrap()["web"],
+        false
+    );
+    // At most 100 names, and the total says so.
+    let many: String = (0..130)
+        .map(|index| format!("<user><name>u{index:03}</name></user>"))
+        .collect();
+    let target = live.replace("</system>", &format!("{many}</system>"));
+    let capped = own_access_after(&live, &target).await.unwrap();
+    assert_eq!(capped["accounts_changed"].as_array().unwrap().len(), 100);
+    assert_eq!(capped["total"], 130);
+}
+
+#[tokio::test]
+async fn the_plan_lists_changed_accounts_and_the_redactor_leaves_them_readable() {
+    let live = account_config("", "", "x");
+    let target = live
+        .replace("<webgui>x", "<webgui>y")
+        .replace("</system>", "<user><name>guest</name></user></system>");
+    let device = mock(vec![
+        (ep::CONFIG_BACKUPS, listing()),
+        (
+            ep::config_backup_download(OLDER).as_str(),
+            Reply::Text(target),
+        ),
+        (
+            ep::config_backup_download(NEWER).as_str(),
+            Reply::Text(live),
+        ),
+        (
+            ep::config_backup_diff(NEWER, OLDER).as_str(),
+            Reply::Json(json!({"items": ["--- a", "+++ b"]})),
+        ),
+    ])
+    .await;
+    let plan = plan_config_revert(&device.client, &revert_args(OLDER, None, None))
+        .await
+        .unwrap();
+    assert_eq!(plan["accounts_changed"], json!(["guest"]));
+    assert_eq!(plan["web_access_changed"], true);
+    let mut shown = plan.clone();
+    mecmcp_redact::redact_json_value(&mut shown);
+    assert_eq!(shown["accounts_changed"], json!(["guest"]));
+    assert_eq!(shown["web_access_changed"], true);
+}
+
+// ---- reading the restore back ---------------------------------------------
+
+/// `config_holding_own_key` with a top-level `<revision>` block.
+fn with_revision(inner: &str) -> String {
+    config_holding_own_key().replace(
+        "</opnsense>",
+        &format!("<revision>{inner}</revision>\n</opnsense>"),
+    )
+}
+
+/// A device whose backup list shows `THIRD` after the revert.
+async fn verifying_device(third_body: Option<String>) -> Mock {
+    let older = with_revision("<time>1</time>");
+    let mut routes = vec![
+        (
+            ep::CONFIG_BACKUPS.to_owned(),
+            Reply::Sequence(std::sync::Mutex::new(vec![
+                json!({"items": [{"id": NEWER}, {"id": OLDER}]}),
+                json!({"items": [{"id": NEWER}, {"id": OLDER}]}),
+                json!({"items": [{"id": THIRD}, {"id": NEWER}, {"id": OLDER}]}),
+            ])),
+        ),
+        (ep::config_backup_download(OLDER), Reply::Text(older)),
+        (
+            ep::config_backup_download(NEWER),
+            Reply::Text(config_holding_own_key()),
+        ),
+        (
+            ep::config_backup_diff(NEWER, OLDER),
+            Reply::Json(json!({"items": ["--- a", "+++ b"]})),
+        ),
+        (ep::config_backup_revert(OLDER), reverted()),
+    ];
+    if let Some(body) = third_body {
+        routes.push((ep::config_backup_download(THIRD), Reply::Text(body)));
+    }
+    mock(
+        routes
+            .iter()
+            .map(|(path, reply)| (path.as_str(), clone_reply(reply)))
+            .collect(),
+    )
+    .await
+}
+
+fn clone_reply(reply: &Reply) -> Reply {
+    match reply {
+        Reply::Json(value) => Reply::Json(value.clone()),
+        Reply::Text(text) => Reply::Text(text.clone()),
+        Reply::Status(status) => Reply::Status(*status),
+        Reply::Sequence(bodies) => {
+            Reply::Sequence(std::sync::Mutex::new(bodies.lock().unwrap().clone()))
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_restore_that_reads_back_equal_is_verified_whatever_the_revision() {
+    let restored = with_revision("<time>2</time><description>x</description>");
+    let device = verifying_device(Some(restored)).await;
+    let result = revert_config_backup(&device.client, &revert_args(OLDER, Some(true), Some(NEWER)))
+        .await
+        .unwrap();
+    assert_eq!(result["verified"], true);
+}
+
+#[tokio::test]
+async fn a_reverted_answer_with_another_live_configuration_is_an_error() {
+    let device = verifying_device(Some(config_holding_own_key().replace("root", "other"))).await;
+    let error = revert_config_backup(&device.client, &revert_args(OLDER, Some(true), Some(NEWER)))
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("answered reverted but its live configuration is not the requested backup"),
+        "{error}"
+    );
+    assert_eq!(writes(&device).len(), 1);
+}
+
+#[tokio::test]
+async fn a_restore_that_cannot_be_read_back_succeeds_unverified_with_a_note() {
+    let device = verifying_device(None).await;
+    let result = revert_config_backup(&device.client, &revert_args(OLDER, Some(true), Some(NEWER)))
+        .await
+        .unwrap();
+    assert_eq!(result["status"], "reverted");
+    assert_eq!(result["verified"], false);
+    assert!(
+        result["note"].as_str().unwrap().contains("Check"),
+        "{result}"
+    );
 }
