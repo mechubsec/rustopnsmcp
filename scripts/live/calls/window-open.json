@@ -1,0 +1,92 @@
+[
+ {
+  "name": "before",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint",
+   "baseline": "/fingerprint"
+  }
+ },
+ {
+  "name": "plan a rule",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "create",
+     "resource": "rule",
+     "body": {
+      "action": "pass",
+      "interface": "lan",
+      "direction": "in",
+      "ipprotocol": "inet",
+      "protocol": "TCP",
+      "source_net": "any",
+      "destination_net": "192.0.2.0/24",
+      "destination_port": "8443",
+      "description": "p5_live_window",
+      "enabled": "0"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "apply with a 1-minute window",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp",
+   "confirm_timeout_mins": 1
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied_pending_confirm$",
+   "/confirm_deadline_unix": "^[0-9]+$"
+  },
+  "save": {
+   "op": "/operation_id"
+  }
+ },
+ {
+  "name": "the rule is live",
+  "tool": "list_opnsense_firewall_rules",
+  "arguments": {
+   "device": "opnsense-lab",
+   "search_phrase": "p5_live_window"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/total": "^1$"
+  },
+  "save": {
+   "uuid": "/rows/0/uuid"
+  }
+ },
+ {
+  "name": "status shows the open window",
+  "tool": "get_opnsense_change_set_status",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applying$",
+   "/revert_failing": "^False$"
+  }
+ }
+]

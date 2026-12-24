@@ -74,9 +74,15 @@ async fn main() -> Result<()> {
         "rustopnsmcp",
         env!("CARGO_PKG_VERSION"),
     );
-    rustopnsmcp::startup::refuse_unwired_flags(&|id| parsed.was_supplied(id))
-        .map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
     let cli = parsed.cli;
+
+    if let Some(Command::State { action }) = cli.common.command {
+        let resolved = rustopnsmcp::state_cmd::run(action)
+            .await
+            .map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
+        println!("{}", serde_json::to_string_pretty(&resolved)?);
+        return Ok(());
+    }
 
     if let Some(Command::Token { action }) = cli.common.command {
         // The HTTP path builds CallerCtx without device attributes, so a selector
@@ -177,8 +183,14 @@ async fn main() -> Result<()> {
         web_enabled_approver: cli.web_approver.web_enabled_approver,
         inventory_readonly: cli.inventory_readonly,
         direct_commit,
+        confirm: rustopnsmcp::server::ConfirmOptions {
+            default_mins: cli.commit_confirm_default_mins,
+            state_file_configured: cli.state_file.is_some(),
+            ..Default::default()
+        },
     };
     let server = OpnsenseServer::new(Arc::clone(&registry), options, coordinator)?;
+    server.resume_after_restart().await;
 
     let served = match cli.common.transport {
         mecmcp_runtime::cli::Transport::Stdio => {

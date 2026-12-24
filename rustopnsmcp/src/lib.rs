@@ -8,3 +8,4 @@ pub mod cli;
 pub mod http_transport;
 pub mod server;
 pub mod startup;
+pub mod state_cmd;

@@ -9,59 +9,17 @@
 
 use crate::error::OpnsenseError;
 
+use super::kinds::{NESTED_SUBKEYS, ProtocolCase};
 use super::preimage::{Preimage, ResourceKind, StagedMutation};
 
-/// Body fields a staged alias create or update may set.
+/// The writable field set for a resource kind: [`KindSpec::writable`].
 ///
-/// `uuid` is deliberately absent: it is the controller-assigned address a
-/// mutation's `uuid` field already carries, not a body field a caller can set
-/// or change.
-pub(crate) const ALIAS_WRITABLE_FIELDS: &[&str] = &[
-    "name",
-    "type",
-    "content",
-    "description",
-    "enabled",
-    "proto",
-    "updatefreq",
-    "counters",
-    "interface",
-    "categories",
-];
-
-/// Body fields a staged filter-rule create or update may set.
-///
-/// `uuid` is deliberately absent, as with [`ALIAS_WRITABLE_FIELDS`]. Field
-/// names verified against `getRule` on 26.7.5; write behaviour verified in P3
-/// Tasks 12-14.
-pub(crate) const RULE_WRITABLE_FIELDS: &[&str] = &[
-    "sequence",
-    "action",
-    "quick",
-    "interface",
-    "direction",
-    "ipprotocol",
-    "protocol",
-    "source_net",
-    "source_not",
-    "source_port",
-    "destination_net",
-    "destination_not",
-    "destination_port",
-    "description",
-    "enabled",
-    "log",
-    "gateway",
-    "categories",
-];
-
-/// The writable field set for a resource kind.
+/// `uuid` is deliberately absent everywhere: it is the controller-assigned
+/// address a mutation's `uuid` field already carries, not a body field a
+/// caller can set or change.
 #[must_use]
 pub(crate) const fn writable_fields(kind: ResourceKind) -> &'static [&'static str] {
-    match kind {
-        ResourceKind::Alias => ALIAS_WRITABLE_FIELDS,
-        ResourceKind::Rule => RULE_WRITABLE_FIELDS,
-    }
+    kind.spec().writable
 }
 
 /// Alias types this server refuses to stage outright.
@@ -217,18 +175,6 @@ fn check_update_freq(value: &serde_json::Value) -> Result<(), String> {
     }
 }
 
-/// Required create fields for a resource kind.
-///
-/// An alias create must name `name` and `type`; a rule create must name
-/// `action` and `interface`. Neither has a sensible default a server should
-/// silently supply.
-const fn required_create_fields(kind: ResourceKind) -> &'static [&'static str] {
-    match kind {
-        ResourceKind::Alias => &["name", "type"],
-        ResourceKind::Rule => &["action", "interface"],
-    }
-}
-
 /// Refuse a change set that stages mutations against more than one resource
 /// kind.
 ///
@@ -298,6 +244,31 @@ pub fn check_writable_fields(
             }
         }
 
+        for field in kind.spec().nested {
+            let Some(nested) = object.get(*field) else {
+                continue;
+            };
+            let Some(subkeys) = nested.as_object() else {
+                return Err(OpnsenseError::WriteRefused(format!(
+                    "staged {} sets '{field}' to a non-object; it must be an object with only \
+                     the keys {}",
+                    mutation.preview(),
+                    NESTED_SUBKEYS.join(", ")
+                )));
+            };
+            if let Some(refused) = subkeys
+                .keys()
+                .find(|subkey| !NESTED_SUBKEYS.contains(&subkey.as_str()))
+            {
+                return Err(OpnsenseError::WriteRefused(format!(
+                    "staged {} sets '{field}.{refused}', which this server refuses to write; \
+                     writable keys are: {}",
+                    mutation.preview(),
+                    NESTED_SUBKEYS.join(", ")
+                )));
+            }
+        }
+
         if kind == ResourceKind::Alias {
             let alias_type = object.get("type").and_then(serde_json::Value::as_str);
             let content = object.get("content").and_then(serde_json::Value::as_str);
@@ -339,7 +310,7 @@ pub fn check_writable_fields(
         }
 
         if matches!(mutation, StagedMutation::Create { .. }) {
-            for required in required_create_fields(kind) {
+            for required in kind.spec().required {
                 let present = object
                     .get(*required)
                     .and_then(serde_json::Value::as_str)
@@ -364,6 +335,16 @@ const MULTI_VALUE_FIELDS: &[(&str, &str)] = &[
     ("proto", ","),
     ("protocol", ","),
     ("categories", ","),
+    ("category", ","),
+    ("interface", ","),
+    ("source_net", ","),
+    ("destination_net", ","),
+    ("network", ","),
+    ("ip", ","),
+    ("hwaddr", ","),
+    ("cnames", ","),
+    ("aliases", ","),
+    ("set_tag", ","),
 ];
 
 /// Canonicalize one multi-value field's raw string to the sorted,
@@ -384,21 +365,24 @@ fn canonicalize_multi_value(raw: &str, separator: &str) -> String {
     parts.join(separator)
 }
 
-/// Canonicalize multi-value fields (`content`, `proto`, `protocol`,
-/// `categories`) in every staged create/update body.
+/// Canonicalize multi-value fields (`content`, `proto`, `categories`,
+/// `interface`, the network and DHCP lists, ...) and the case of `protocol`
+/// in every staged create/update body, including the `source` and
+/// `destination` objects of a port forward.
 ///
 /// Must run before a mutation is staged (persisted into a change set a human
 /// can approve): the plan, its digest, the preview, and later
 /// reconciliation (`client::reconcile_indeterminate`) and verification
 /// (`apply::verify_applied`) all compare the staged body against
-/// [`flatten_for_write`]'s output, which is always sorted and
-/// fixed-separator. Without this, a staged value that landed correctly but
-/// was written in a different order or with a different separator reads as a
-/// mismatch purely from formatting — misreporting a landed update as
-/// `NotApplied` during indeterminate reconciliation, or as
-/// `AppliedUnverified` during post-apply verification.
+/// [`flatten_for_write`]'s output, which is always sorted, fixed-separator
+/// and in the case the device stores. Without this, a staged value that
+/// landed correctly but was written in a different order, with a different
+/// separator or in another case reads as a mismatch purely from formatting —
+/// misreporting a landed update as `NotApplied` during indeterminate
+/// reconciliation, or as `AppliedUnverified` during post-apply verification.
 pub fn canonicalize_mutations(mutations: &mut [StagedMutation]) {
     for mutation in mutations {
+        let kind = mutation.kind();
         let body = match mutation {
             StagedMutation::Create { body, .. } | StagedMutation::Update { body, .. } => body,
             StagedMutation::Delete { .. } => continue,
@@ -406,16 +390,47 @@ pub fn canonicalize_mutations(mutations: &mut [StagedMutation]) {
         let Some(object) = body.as_object_mut() else {
             continue;
         };
-        for (field, separator) in MULTI_VALUE_FIELDS {
-            if let Some(canonical) = object
-                .get(*field)
-                .and_then(serde_json::Value::as_str)
-                .map(|raw| canonicalize_multi_value(raw, separator))
+        canonicalize_object(object, kind.spec().protocol_case);
+        for field in kind.spec().nested {
+            if let Some(nested) = object
+                .get_mut(*field)
+                .and_then(serde_json::Value::as_object_mut)
             {
-                object.insert((*field).to_owned(), serde_json::Value::String(canonical));
+                canonicalize_object(nested, None);
             }
         }
     }
+}
+
+fn canonicalize_object(
+    object: &mut serde_json::Map<String, serde_json::Value>,
+    protocol_case: Option<ProtocolCase>,
+) {
+    for (field, separator) in MULTI_VALUE_FIELDS {
+        if let Some(canonical) = object
+            .get(*field)
+            .and_then(serde_json::Value::as_str)
+            .map(|raw| canonicalize_multi_value(raw, separator))
+        {
+            object.insert((*field).to_owned(), serde_json::Value::String(canonical));
+        }
+    }
+    let Some(case) = protocol_case else {
+        return;
+    };
+    let Some(protocol) = object
+        .get("protocol")
+        .and_then(serde_json::Value::as_str)
+        .map(|protocol| match case {
+            // The device stores `any` lower case whatever the model's case.
+            _ if protocol.eq_ignore_ascii_case("any") => "any".to_owned(),
+            ProtocolCase::Upper => protocol.to_ascii_uppercase(),
+            ProtocolCase::Lower => protocol.to_ascii_lowercase(),
+        })
+    else {
+        return;
+    };
+    object.insert("protocol".to_owned(), serde_json::Value::String(protocol));
 }
 
 /// Flatten a `getItem`/`getRule`-shaped body into the flat shape
@@ -452,7 +467,21 @@ pub fn flatten_for_write(kind: ResourceKind, get_item: &serde_json::Value) -> se
         let Some(value) = object.get(*field) else {
             continue;
         };
-        flat.insert((*field).to_owned(), flatten_field(field, value));
+        let flattened = match value.as_object() {
+            // Only the writable subkeys: the volatile `address` is read back
+            // but never written.
+            Some(nested) if kind.spec().nested.contains(field) => serde_json::Value::Object(
+                NESTED_SUBKEYS
+                    .iter()
+                    .filter_map(|subkey| {
+                        let subvalue = nested.get(*subkey)?;
+                        Some(((*subkey).to_owned(), flatten_field(subkey, subvalue)))
+                    })
+                    .collect(),
+            ),
+            _ => flatten_field(field, value),
+        };
+        flat.insert((*field).to_owned(), flattened);
     }
 
     serde_json::Value::Object(flat)
@@ -460,17 +489,26 @@ pub fn flatten_for_write(kind: ResourceKind, get_item: &serde_json::Value) -> se
 
 /// Flatten one field's value from `getItem`/`getRule` shape to
 /// `setItem`/`setRule` shape.
+///
+/// PHP encodes a choice map whose keys are 0, 1, 2… as a JSON list, and an
+/// empty one as `[]`. The device answers HTTP 500 if either is sent back.
 fn flatten_field(field: &str, value: &serde_json::Value) -> serde_json::Value {
-    let Some(options) = value.as_object() else {
-        return value.clone();
+    let options: Vec<(String, &serde_json::Value)> = match value {
+        serde_json::Value::Object(map) => map.iter().map(|(key, v)| (key.clone(), v)).collect(),
+        serde_json::Value::Array(list) => list
+            .iter()
+            .enumerate()
+            .map(|(index, v)| (index.to_string(), v))
+            .collect(),
+        _ => return value.clone(),
     };
 
     // A flat scalar never round-trips as a JSON object; a `{value, selected}`
     // choice map always does. Anything else here is not this shape, so it is
     // passed through unchanged rather than mangled.
     let is_choice_map = options
-        .values()
-        .all(|choice| choice.is_object() && choice.get("selected").is_some());
+        .iter()
+        .all(|(_, choice)| choice.is_object() && choice.get("selected").is_some());
     if !is_choice_map {
         return value.clone();
     }
@@ -842,13 +880,12 @@ mod tests {
 
     #[test]
     fn every_writable_field_exists_in_the_live_bodies() {
-        use super::{ALIAS_WRITABLE_FIELDS, RULE_WRITABLE_FIELDS};
         let alias = crate::testing::fixture("alias_get_item");
         let rule = crate::testing::fixture("rule_get_item");
-        for field in ALIAS_WRITABLE_FIELDS {
+        for field in ResourceKind::Alias.spec().writable {
             assert!(alias["alias"].get(*field).is_some(), "alias {field}");
         }
-        for field in RULE_WRITABLE_FIELDS {
+        for field in ResourceKind::Rule.spec().writable {
             assert!(rule["rule"].get(*field).is_some(), "rule {field}");
         }
     }
@@ -932,6 +969,49 @@ mod tests {
     }
 
     /// A delete has no body to canonicalize and must not panic.
+    /// A staged value must equal what `flatten_for_write` recovers from the
+    /// device: sorted lists, and the case each model stores for `protocol`.
+    #[test]
+    fn canonicalize_mutations_matches_the_stored_form_of_the_new_kinds() {
+        use super::canonicalize_mutations;
+        let mut mutations = vec![
+            StagedMutation::create(
+                ResourceKind::PortForward,
+                json!({"interface": "wan,lan", "protocol": "TCP",
+                    "destination": {"network": "b_net,a_net", "port": "443"}}),
+            ),
+            StagedMutation::create(ResourceKind::OutboundNat, json!({"protocol": "tcp"})),
+            StagedMutation::create(ResourceKind::OutboundNat, json!({"protocol": "ANY"})),
+            StagedMutation::create(
+                ResourceKind::DhcpHost,
+                json!({"ip": "192.0.2.9,192.0.2.2", "cnames": "b.example.org,a.example.org"}),
+            ),
+        ];
+        canonicalize_mutations(&mut mutations);
+        let bodies: Vec<_> = mutations
+            .iter()
+            .map(|mutation| match mutation {
+                StagedMutation::Create { body, .. } => body.clone(),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(
+            bodies[0],
+            json!({"interface": "lan,wan", "protocol": "tcp",
+                "destination": {"network": "a_net,b_net", "port": "443"}})
+        );
+        assert_eq!(bodies[1], json!({"protocol": "TCP"}));
+        assert_eq!(
+            bodies[2],
+            json!({"protocol": "any"}),
+            "any is always lower case"
+        );
+        assert_eq!(
+            bodies[3],
+            json!({"ip": "192.0.2.2,192.0.2.9", "cnames": "a.example.org,b.example.org"})
+        );
+    }
+
     #[test]
     fn canonicalize_mutations_skips_deletes() {
         use super::canonicalize_mutations;
@@ -1003,5 +1083,21 @@ mod tests {
     #[test]
     fn an_empty_change_set_has_no_kind_to_conflict() {
         assert!(check_single_resource_kind(&[]).is_ok());
+    }
+
+    /// Live 26.7.5: a device with no categories answers `"category": []`, and
+    /// refuses that same value with HTTP 500 when it is written back.
+    #[test]
+    fn a_choice_map_php_encoded_as_a_list_is_flattened() {
+        let port_forward = serde_json::json!({"descr": "a", "category": []});
+        assert_eq!(
+            flatten_for_write(ResourceKind::PortForward, &port_forward)["category"],
+            ""
+        );
+        let vlan = serde_json::json!({"pcp": [
+            {"value": "Best Effort", "selected": 0},
+            {"value": "Background", "selected": 1},
+        ]});
+        assert_eq!(flatten_for_write(ResourceKind::Vlan, &vlan)["pcp"], "1");
     }
 }

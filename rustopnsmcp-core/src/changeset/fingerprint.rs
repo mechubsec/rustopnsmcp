@@ -1,7 +1,7 @@
 //! The configuration fingerprint a change set is planned and applied against.
 
+use super::preimage::ResourceKind;
 use crate::client::OpnsenseClient;
-use crate::endpoints;
 use crate::error::OpnsenseError;
 use crate::model::SearchResponse;
 use serde_json::Value;
@@ -26,20 +26,33 @@ pub const VOLATILE_FIELDS: &[&str] = &[
     "out_block_b",
     "out_pass_p",
     "out_pass_b",
+    // Who last saved the record and when (`JsonAuditField` in 26.7.5, on
+    // filter and NAT rules). Every write renews it, a rollback included.
+    "audit",
 ];
 
 /// The fingerprint of the governed configuration on `client`'s device: every
-/// alias and every filter rule.
+/// row of every kind in [`ResourceKind::ALL`].
 ///
 /// # Errors
 ///
-/// Returns the transport or shape error of either listing, and
+/// Returns the transport or shape error of any listing, and
 /// [`OpnsenseError::Malformed`] when a listing's rows fall short of its
 /// `total`, or when the device reports no `total` at all.
 pub async fn config_fingerprint(client: &OpnsenseClient) -> Result<String, OpnsenseError> {
-    let aliases = whole_collection(client, endpoints::ALIASES_SEARCH).await?;
-    let rules = whole_collection(client, endpoints::FIREWALL_RULES_SEARCH).await?;
-    fingerprint_collections(&aliases, &rules)
+    let mut listings = Vec::new();
+    for kind in ResourceKind::ALL {
+        let spec = kind.spec();
+        listings.push((
+            spec.collection,
+            whole_collection(client, spec.search).await?,
+        ));
+    }
+    let collections: Vec<(&str, &[Value])> = listings
+        .iter()
+        .map(|(name, rows)| (*name, rows.as_slice()))
+        .collect();
+    fingerprint_collections(&collections)
 }
 
 /// Fetch every row of a `search_*` collection in one request.
@@ -48,6 +61,11 @@ pub async fn config_fingerprint(client: &OpnsenseClient) -> Result<String, Opnse
 /// `total`, so a device that ignores `-1` is caught and not trusted. A
 /// response with no `total` at all is refused rather than treated as
 /// complete, since a partial read could otherwise look complete.
+///
+/// `password` is dropped from every row (a CARP virtual IP's, an alias feed's).
+/// The fingerprint is a plain hash that callers see, so covering a password
+/// would let them test guesses offline. A password change is therefore not
+/// drift.
 pub(crate) async fn whole_collection(
     client: &OpnsenseClient,
     path: &str,
@@ -71,22 +89,26 @@ pub(crate) async fn whole_collection(
             parsed.rows.len()
         )));
     }
-    Ok(parsed.rows)
+    let mut rows = parsed.rows;
+    for row in &mut rows {
+        if let Some(fields) = row.as_object_mut() {
+            fields.remove("password");
+        }
+    }
+    Ok(rows)
 }
 
-/// The canonical fingerprint of an alias collection and a rule collection.
+/// The canonical fingerprint of named collections of rows.
 ///
 /// # Errors
 ///
 /// Returns [`OpnsenseError::Malformed`] if the canonical form cannot be
 /// serialized.
-pub fn fingerprint_collections(
-    aliases: &[Value],
-    rules: &[Value],
-) -> Result<String, OpnsenseError> {
+pub fn fingerprint_collections(collections: &[(&str, &[Value])]) -> Result<String, OpnsenseError> {
     let mut document = serde_json::Map::new();
-    document.insert("aliases".to_owned(), Value::Array(canonical_rows(aliases)));
-    document.insert("rules".to_owned(), Value::Array(canonical_rows(rules)));
+    for (name, rows) in collections {
+        document.insert((*name).to_owned(), Value::Array(canonical_rows(rows)));
+    }
     let encoded = serde_json::to_vec(&Value::Object(document)).map_err(|error| {
         OpnsenseError::Malformed(format!("could not fingerprint the configuration: {error}"))
     })?;
@@ -146,13 +168,18 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// The two collections most of these tests vary.
+    fn fingerprint_of(aliases: &[Value], rules: &[Value]) -> Result<String, OpnsenseError> {
+        fingerprint_collections(&[("aliases", aliases), ("rules", rules)])
+    }
+
     fn alias(uuid: &str, content: &str) -> serde_json::Value {
         json!({ "uuid": uuid, "name": format!("a_{uuid}"), "type": "host", "content": content })
     }
 
     #[test]
     fn the_fingerprint_is_a_lifecycle_valid_sha256() {
-        let fingerprint = fingerprint_collections(&[alias("1", "192.0.2.1")], &[]).unwrap();
+        let fingerprint = fingerprint_of(&[alias("1", "192.0.2.1")], &[]).unwrap();
         mecmcp_changeset::digest::validate_fingerprint(&fingerprint).unwrap();
     }
 
@@ -165,8 +192,8 @@ mod tests {
         .unwrap();
         let backward = vec![reordered_keys, alias("1", "192.0.2.1")];
         assert_eq!(
-            fingerprint_collections(&forward, &[]).unwrap(),
-            fingerprint_collections(&backward, &[]).unwrap()
+            fingerprint_of(&forward, &[]).unwrap(),
+            fingerprint_of(&backward, &[]).unwrap()
         );
     }
 
@@ -176,17 +203,17 @@ mod tests {
         refreshed["current_items"] = json!("12");
         refreshed["last_updated"] = json!("2026-09-30T12:00:00");
         assert_eq!(
-            fingerprint_collections(&[alias("1", "192.0.2.1")], &[]).unwrap(),
-            fingerprint_collections(&[refreshed], &[]).unwrap()
+            fingerprint_of(&[alias("1", "192.0.2.1")], &[]).unwrap(),
+            fingerprint_of(&[refreshed], &[]).unwrap()
         );
     }
 
     #[test]
     fn a_content_change_or_a_rule_change_does_change_it() {
-        let base = fingerprint_collections(&[alias("1", "192.0.2.1")], &[]).unwrap();
-        let edited = fingerprint_collections(&[alias("1", "192.0.2.9")], &[]).unwrap();
+        let base = fingerprint_of(&[alias("1", "192.0.2.1")], &[]).unwrap();
+        let edited = fingerprint_of(&[alias("1", "192.0.2.9")], &[]).unwrap();
         let with_rule =
-            fingerprint_collections(&[alias("1", "192.0.2.1")], &[json!({ "uuid": "r" })]).unwrap();
+            fingerprint_of(&[alias("1", "192.0.2.1")], &[json!({ "uuid": "r" })]).unwrap();
         assert_ne!(base, edited);
         assert_ne!(base, with_rule);
     }
@@ -208,16 +235,27 @@ mod tests {
             let mut ticked = alias("1", "192.0.2.1");
             ticked[field] = json!("17");
             assert_eq!(
-                fingerprint_collections(&[alias("1", "192.0.2.1")], &[]).unwrap(),
-                fingerprint_collections(&[ticked], &[]).unwrap(),
+                fingerprint_of(&[alias("1", "192.0.2.1")], &[]).unwrap(),
+                fingerprint_of(&[ticked], &[]).unwrap(),
                 "{field} is a live counter"
             );
         }
     }
 
+    /// Live 26.7.5: restoring a port forward renews its `audit` stamp, so a
+    /// complete rollback would otherwise read as a changed configuration.
+    #[test]
+    fn who_last_saved_a_rule_does_not_change_the_fingerprint() {
+        let saved_at = |time: &str| {
+            let row = serde_json::json!({"uuid": "u1", "descr": "a", "audit": {"updated": time}});
+            fingerprint_collections(&[("port_forwards", &[row])]).unwrap()
+        };
+        assert_eq!(saved_at("1"), saved_at("2"));
+    }
+
     #[test]
     fn configuration_fields_including_counters_option_change_the_fingerprint() {
-        let base = fingerprint_collections(&[alias("1", "192.0.2.1")], &[]).unwrap();
+        let base = fingerprint_of(&[alias("1", "192.0.2.1")], &[]).unwrap();
         for (field, value) in [
             ("counters", "1"),
             ("enabled", "0"),
@@ -225,11 +263,7 @@ mod tests {
         ] {
             let mut changed = alias("1", "192.0.2.1");
             changed[field] = json!(value);
-            assert_ne!(
-                base,
-                fingerprint_collections(&[changed], &[]).unwrap(),
-                "{field}"
-            );
+            assert_ne!(base, fingerprint_of(&[changed], &[]).unwrap(), "{field}");
         }
     }
 
@@ -243,8 +277,8 @@ mod tests {
         };
         let base = body("alias_a");
         assert_ne!(
-            fingerprint_collections(std::slice::from_ref(&base), &[]).unwrap(),
-            fingerprint_collections(&[body("alias_b")], &[]).unwrap()
+            fingerprint_of(std::slice::from_ref(&base), &[]).unwrap(),
+            fingerprint_of(&[body("alias_b")], &[]).unwrap()
         );
         let mut dropped = base.clone();
         dropped["content"]
@@ -252,8 +286,8 @@ mod tests {
             .unwrap()
             .remove("eval_match");
         assert_ne!(
-            fingerprint_collections(std::slice::from_ref(&base), &[]).unwrap(),
-            fingerprint_collections(std::slice::from_ref(&dropped), &[]).unwrap()
+            fingerprint_of(std::slice::from_ref(&base), &[]).unwrap(),
+            fingerprint_of(std::slice::from_ref(&dropped), &[]).unwrap()
         );
         assert!(!crate::changeset::same_configuration(&base, &dropped));
     }

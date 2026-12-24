@@ -10393,14 +10393,14 @@ Install os-frr on opnsense-lab, extend `scripts/live/calls/reads.json`, run ever
 **Gate (spec §4):** each write is applied, verified and rolled back live. The auto-revert is proven by letting a confirm window lapse.
 
 - [x] P5.1 Write the detailed plan for this phase (writing-plans format) against the code as it stands after the previous gate, append it to this file, and get the reviewer's approval.
-- [ ] P5.2 NAT change sets: port-forward (destination NAT; confirm the 26.7 controller live), outbound, 1:1 and NPT. For each: a `ResourceKind` variant, writable fields, pre-image, rollback, commit verb and fingerprint coverage.
-- [ ] P5.3 Static-route change sets.
-- [ ] P5.4 VLAN and VIP change sets.
-- [ ] P5.5 DHCP static-mapping change sets for the backend P4 detected.
-- [ ] P5.6 Filter-rule commit-confirmed through `/api/firewall/filter/savepoint`, `/api/firewall/filter/apply/{rev}`, `/api/firewall/filter/cancelRollback/{rev}` and `/api/firewall/filter/revert/{rev}`. `confirm_timeout_mins` is accepted for the `rule` kind only (it stays refused for every other kind); `--commit-confirm-default-mins` is honoured (delete `refuse_unwired_flags`' check); `confirm_opnsense_change_set` performs `cancelRollback`; `cancel` performs `revert`. Invert `confirm_timeout_mins_is_refused_for_rules_until_savepoints_land`. The P5 plan must first establish live whether OPNsense's savepoint revert timer is fixed on the device, and if so how the server-side window is enforced.
-- [ ] P5.7 The mecmcp-policy block in devices.json (spec §3.2, as rustpanosmcp does): `DeviceRegistry` moves from `FileInventory<Device, ()>` to a policy type, and the policy gates change-set creation.
-- [ ] P5.8 Startup reconciliation of interrupted or partial applies (spec §3.3): change sets left `Applying` are reconciled against the device's pre-image at start. Add the `state resolve` subcommand (spec §3.2), and delete the `subcommand|only-junos|state|P5` allowlist entry.
-- [ ] P5.9 Gate evidence: each write applied, verified and rolled back on opnsense-lab; a filter change applied with a short window that is left to lapse, with the auto-revert observed; the security reviewer's sign-off.
+- [x] P5.2 NAT change sets: port-forward (destination NAT; confirm the 26.7 controller live), outbound, 1:1 and NPT. For each: a `ResourceKind` variant, writable fields, pre-image, rollback, commit verb and fingerprint coverage.
+- [x] P5.3 Static-route change sets.
+- [x] P5.4 VLAN and VIP change sets.
+- [x] P5.5 DHCP static-mapping change sets for the backend P4 detected.
+- [x] P5.6 Filter-rule commit-confirmed through `/api/firewall/filter/savepoint`, `/api/firewall/filter/apply/{rev}`, `/api/firewall/filter/cancelRollback/{rev}` and `/api/firewall/filter/revert/{rev}`. `confirm_timeout_mins` is accepted for the `rule` kind only (it stays refused for every other kind); `--commit-confirm-default-mins` is honoured (delete `refuse_unwired_flags`' check); `confirm_opnsense_change_set` performs `cancelRollback`; `cancel` performs `revert`. Invert `confirm_timeout_mins_is_refused_for_rules_until_savepoints_land`. The P5 plan must first establish live whether OPNsense's savepoint revert timer is fixed on the device, and if so how the server-side window is enforced.
+- [x] P5.7 The mecmcp-policy block in devices.json (spec §3.2, as rustpanosmcp does): `DeviceRegistry` moves from `FileInventory<Device, ()>` to a policy type, and the policy gates change-set creation.
+- [x] P5.8 Startup reconciliation of interrupted or partial applies (spec §3.3): change sets left `Applying` are reconciled against the device's pre-image at start. Add the `state resolve` subcommand (spec §3.2), and delete the `subcommand|only-junos|state|P5` allowlist entry.
+- [x] P5.9 Gate evidence: each write applied, verified and rolled back on opnsense-lab; a filter change applied with a short window that is left to lapse, with the auto-revert observed; the security reviewer's sign-off.
 
 ### P5 — Detailed plan
 
@@ -10423,24 +10423,74 @@ Install os-frr on opnsense-lab, extend `scripts/live/calls/reads.json`, run ever
 
 **Tasks**
 
-- [ ] **P5-A Kinds** (`changeset/*`, `client.rs`, `endpoints.rs`, `tools/changeset.rs`): D1 to D5. Tests per kind: create, update and delete against the mock device with the exact path and envelope; rollback of each; unknown field refused; fingerprint changes when any one collection changes. Tests for D3 (unsent fields arrive unchanged), D4 (a password never appears in the pre-image or preview) and D5 (duplicate label refused; a timed-out unlabelled create is reported unknown).
-- [ ] **P5-B Confirm window and recovery** (`server/`, `startup.rs`, `cli.rs`, `main.rs`, `state_cmd.rs`): D6 to D9. Tests: lapse reverts and records `failed`; confirm keeps; cancel reverts; confirm after lapse refused; restart before and after the deadline; revert failure retried and visible in status; a second apply refused while a window is open; `state resolve` refuses a wrong confirmation, a settled record and a running server.
-- [ ] **P5-C Policy** (`inventory.rs`, `policy.rs`): D10. Tests: absent policy refuses, prefix allows, other operation refused, malformed entry refuses the load.
-- [ ] **P5-D Wiring and docs:** tool descriptions, README, OPERATIONS.md, CHANGELOG, `packaging/examples/devices.example.json`, allowlist entry `subcommand|only-junos|state|P5` removed, `parity-check --phase P5`.
-- [ ] **P5-E Live gate** on opnsense-lab: each kind created, updated, deleted and rolled back, with the fingerprint equal to the baseline afterwards; one filter change left to lapse, with the revert observed on the device. NAT, route, VLAN and VIP probes use documentation addresses and disabled or unassigned objects, so the management path is not touched.
+- [x] **P5-A Kinds** (`changeset/*`, `client.rs`, `endpoints.rs`, `tools/changeset.rs`): D1 to D5. Tests per kind: create, update and delete against the mock device with the exact path and envelope; rollback of each; unknown field refused; fingerprint changes when any one collection changes. Tests for D3 (unsent fields arrive unchanged), D4 (a password never appears in the pre-image or preview) and D5 (duplicate label refused; a timed-out unlabelled create is reported unknown).
+- [x] **P5-B Confirm window and recovery** (`server/`, `startup.rs`, `cli.rs`, `main.rs`, `state_cmd.rs`): D6 to D9. Tests: lapse reverts and records `failed`; confirm keeps; cancel reverts; confirm after lapse refused; restart before and after the deadline; revert failure retried and visible in status; a second apply refused while a window is open; `state resolve` refuses a wrong confirmation, a settled record and a running server.
+- [x] **P5-C Policy** (`inventory.rs`, `policy.rs`): D10. Tests: absent policy refuses, prefix allows, other operation refused, malformed entry refuses the load.
+- [x] **P5-D Wiring and docs:** tool descriptions, README, OPERATIONS.md, CHANGELOG, `packaging/examples/devices.example.json`, allowlist entry `subcommand|only-junos|state|P5` removed, `parity-check --phase P5`.
+- [x] **P5-E Live gate** on opnsense-lab: each kind created, updated, deleted and rolled back, with the fingerprint equal to the baseline afterwards; one filter change left to lapse, with the revert observed on the device. NAT, route, VLAN and VIP probes use documentation addresses and disabled or unassigned objects, so the management path is not touched.
+
+**P5 gate results (2026-12-23, OPNsense 26.7.5).** Run with `scripts/live/calls/`:
+
+| Flow | File | Result |
+| --- | --- | --- |
+| Eight new kinds: create, update, a batch the device refuses and its rollback, delete | `kinds.json` | 98 of 98; fingerprint back at the baseline after every kind |
+| Filter rule, 1-minute window left to lapse, server restarted while it was open | `window-open.json`, `window-lapsed.json` | reverted; a late confirm is refused; back at the baseline |
+| Filter rule, window cancelled; window confirmed | `window-cancel.json`, `window-confirm.json` | 6 of 6; 10 of 10 |
+| Alias, rule, partial apply, legacy rows, refusals | the P3 files | 18, 12, 6, 4 and 9, all passed |
+| Two-person approval | `two-person-*.json` | 18 of 18 |
+| Every read tool | `reads.json` | 40 of 40 |
+| `delete` outside `policy.allow` | by hand | refused, naming the entry to add |
+
+The gate found three defects that the mock could not show, all fixed: the apply
+result did not say why the device refused a write; an option list PHP encodes
+as `[]` was written back as a list, which the device answers with HTTP 500 (this
+also broke update rollbacks); and the `audit` stamp made a complete rollback
+read as a changed configuration.
+
+**Security review:** no critical, high or open medium finding. One medium
+finding is accepted and documented in `docs/OPERATIONS.md`: a window's revert
+restores the whole object, so an edit someone else made to that rule in the
+meantime is lost. Skipping such a rule could leave a lockout in place. The low
+findings (audit of the automatic revert, untrusted tags, a dropped window in
+`state resolve`, a cancel that cannot be recorded) are fixed.
+
+Not shown live: a filter change that cuts this server off from the device, a
+write to a CARP virtual IP (refused before any write), and a revert that fails
+and is retried. Those rest on the mock tests.
 
 ## P6 — Direct-commit operations
 
 **Owner:** engineer. The security reviewer gates the phase.
 **Gate (spec §4):** each operation is refused without `--allow-direct-commit` and works with it, on opnsense-lab.
 
-- [ ] P6.1 Write the detailed plan for this phase (writing-plans format) against the code as it stands after the previous gate, append it to this file, and get the reviewer's approval.
+- [x] P6.1 Write the detailed plan for this phase (writing-plans format) against the code as it stands after the previous gate, append it to this file, and get the reviewer's approval.
 - [ ] P6.2 mecmcp-device leases: a `mecmcp-device` dependency at the one mecmcp pin, `--device-lease-dir` (default `/var/lib/rustopnsmcp/device-leases`, added to tmpfiles and the unit). Delete the two `until=P6` allowlist entries.
 - [ ] P6.3 `upgrade_opnsense_firmware`: plan (check, available versions, reboot needed) unless `confirm=true`; with `confirm=true`, take a device lease and run update or upgrade and reboot. `DirectCommitPolicy::check` refuses with audit reason `direct_commit_disabled` without the flag.
 - [ ] P6.4 `revert_opnsense_config_backup`: config.xml backup revert, behind the same policy.
 - [ ] P6.5 `update_opnsense_ids_rules`: Suricata rule update, behind the same policy.
 - [ ] P6.6 Add the three names to `TOOL_NAMES` and `WRITE_TOOLS`; `audit_coverage` and `parity-check --phase P6` green. Tests that each tool without the flag produces a `Denied { reason: "direct_commit_disabled" }` audit record.
 - [ ] P6.7 Gate evidence: each tool refused without the flag and working with it on opnsense-lab (the firmware upgrade against the `baseline-seeded` snapshot, reset afterwards).
+
+### P6 — Detailed plan
+
+**Status:** executed under the maintainer's instruction to complete the plan through P7. It did not get separate line-by-line approval; the phase gate still needs the security reviewer. Written against the 26.7.5 source and read-only probes of opnsense-lab on 2026-12-23.
+
+**Decisions**
+
+- **D1 One rule for all three tools.** `confirm` omitted or `false` is a read-only plan and needs no flag. `confirm: true` acts, and needs `--allow-direct-commit`; without the flag it is refused with `direct_commit_disabled` before any request to the device.
+- **D2 The confirm names what was reviewed.** Each plan returns a value the confirm must repeat, and the server re-reads it immediately before acting. A mismatch is refused, so an old plan cannot be confirmed against a device that has moved on.
+- **D3 `upgrade_opnsense_firmware`:** `action` is `check`, `update`, `upgrade` or `reboot`. The plan returns installed and target version, whether a reboot is needed, package counts, the job state (`ready` or `busy`) and the redacted tail of the last job log. `update` and `upgrade` need `expected_target`, and are refused unless the device's last check offers exactly that action and version. The tool starts the job and returns; it never waits, because an update outlives a request. Progress is read by planning again. A `busy` device refuses every action.
+- **D4 `revert_opnsense_config_backup`:** the newest backup is the live configuration (`Config::save` writes both; confirmed by hash on the lab). The plan returns the redacted diff from the newest backup to the requested one, and `newest_backup`. The confirm needs `expected_newest_backup`; any save in between changes it. The revert is refused when the requested backup does not hold this server's own API key id, because it would lock the server out; when it is already the newest; and when either side cannot be diffed safely.
+- **D5 A revert restores the file, not the running services.** OPNsense rewrites `config.xml` and reloads nothing. The tool says so in its description and result, and does not guess at which services to reconfigure.
+- **D6 `update_opnsense_ids_rules`:** the plan lists the rulesets with `enabled` and `modified_local`, and whether IDS is enabled. The confirm is refused when no ruleset is enabled, since the job would then do nothing and still answer `OK`. It starts the job detached (`updateRules/1`; the synchronous form can outlast the 30-second client timeout) and returns. The device reports no result for this job, so the tool says to plan again and compare `modified_local`. Nothing to bind, so D2 does not apply.
+- **D7 Device leases.** `--device-lease-dir` (default as `rustjunosmcp`) holds one `mecmcp-device` lock file per device. A confirmed direct commit takes it, and so does a change-set apply, confirm, cancel or window revert, so two servers that share the directory cannot write to one device at once. A held lease is refused, not waited out.
+- **D8 Change sets and direct commits exclude each other.** A confirmed revert, update, upgrade or reboot is refused while a change set on that device is applying or inside a confirm window.
+
+**Tasks**
+
+- [ ] **P6-A Core** (`tools/firmware.rs`, `tools/ids.rs`, `tools/backup.rs`, `endpoints.rs`, `client.rs`): plan and act functions for the three tools, D2 to D6, against the mock device.
+- [ ] **P6-B Server** (`server/`, `cli.rs`, `startup.rs`, `main.rs`, packaging): register the tools, D1, D7 and D8, audit, README, OPERATIONS.md, CHANGELOG, the two P6 parity allowlist entries removed, `parity-check --phase P6`.
+- [ ] **P6-C Live gate:** each tool refused without the flag, planned, confirmed and verified on opnsense-lab; a stale confirm refused; the revert proven by the fingerprint returning to its value before the change.
 
 ## P7 — Release
 

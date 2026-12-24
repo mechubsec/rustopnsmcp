@@ -36,7 +36,6 @@ flag|only-junos|--require-verified-proposer|never|MEC-994/995 verified-approver 
 flag|only-junos|--tool-mode|P7|mecmcp_runtime::cli::ToolModeArgs already exists at the pinned mecmcp v0.30.1, but rustopnsmcp does not flatten it and has no compact tool set yet, so the flag is absent here, not ignored; decide at P7 whether to adopt it
 
 # --- subcommands ---
-subcommand|only-junos|state|P5|state resolve lands with startup reconciliation of interrupted applies in P5
 
 # --- tools (vendor token normalised to VENDOR) ---
 tool|only-junos|get_VENDOR_candidate_fingerprint|never|OPNsense has no candidate configuration (spec §3.4); the equivalent is get_opnsense_config_fingerprint
@@ -56,7 +55,6 @@ file|only-junos|packaging/tests/distribution-smoke.sh|never|rustopnsmcp supports
 file|only-junos|scripts/test-lxc-distributions.sh|never|rustopnsmcp supports Debian 13 LXC only (mecmcp PACKAGING.md §2)
 file|only-junos|packaging/tests/token-migration-guard.sh|never|rustopnsmcp never had an /etc token store to migrate from
 file|only-junos|scripts/scan-known-hosts.sh|never|SSH host keys; OPNsense uses TLS
-file|only-opns|.gstack-redact-allowlist|never|the synthetic login URL a config-backup redaction test uses; read by the pre-push secret scan
 file|only-opns|packaging/examples/README.md|never|example inventory docs; rustjunosmcp keeps devices-template.json at the repo root
 file|only-opns|packaging/examples/devices.example.json|never|example inventory; rustjunosmcp keeps devices-template.json at the repo root
 file|only-opns|packaging/systemd/SVC.sysusers|never|mecmcp FILESYSTEM-LAYOUT.md requires sysusers; rustjunosmcp predates the requirement
@@ -92,6 +90,11 @@ file|only-opns|scripts/live/calls/two-person-approver.json|never|rustopnsmcp liv
 file|only-opns|scripts/live/calls/two-person-owner-apply.json|never|rustopnsmcp live-verification and fixture tooling (P3, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/calls/two-person-owner-create.json|never|rustopnsmcp live-verification and fixture tooling (P3, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/calls/two-person-owner-finish.json|never|rustopnsmcp live-verification and fixture tooling (P3, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/kinds.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/window-cancel.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/window-confirm.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/window-lapsed.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/window-open.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/emit-credential.sh|never|rustopnsmcp live-verification and fixture tooling (P3, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/lab-get.sh|never|rustopnsmcp live-verification and fixture tooling (P3, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/make-devices-json.py|never|rustopnsmcp live-verification and fixture tooling (P3, mecmcp#425); not a parity surface

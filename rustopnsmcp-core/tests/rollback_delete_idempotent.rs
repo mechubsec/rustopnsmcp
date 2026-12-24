@@ -30,6 +30,22 @@ use std::sync::Arc;
 use tokio::io::AsyncReadExt as _;
 use tokio::io::AsyncWriteExt as _;
 
+fn alias_get_path(uuid: &str) -> String {
+    format!("{}/{uuid}", ResourceKind::Alias.spec().get)
+}
+
+fn alias_del_path(uuid: &str) -> String {
+    format!("{}/{uuid}", ResourceKind::Alias.spec().del)
+}
+
+fn rule_get_path(uuid: &str) -> String {
+    format!("{}/{uuid}", ResourceKind::Rule.spec().get)
+}
+
+fn rule_set_path(uuid: &str) -> String {
+    format!("{}/{uuid}", ResourceKind::Rule.spec().set)
+}
+
 fn tls_material() -> (String, rustls::ServerConfig) {
     let key_pair = rcgen::KeyPair::generate().expect("keypair");
     let params = rcgen::CertificateParams::new(vec!["localhost".to_owned()]).expect("params");
@@ -224,7 +240,7 @@ async fn rollback_of_a_delete_that_still_exists_is_a_noop_not_a_recreate() {
     let uuid = "11111111-1111-4111-8111-111111111111";
     let mut routes = HashMap::new();
     routes.insert(
-        rustopnsmcp_core::endpoints::aliases_get_item(uuid),
+        alias_get_path(uuid),
         serde_json::json!({
             "alias": {
                 "name": "still_here",
@@ -253,12 +269,9 @@ async fn rollback_of_a_delete_that_still_exists_is_a_noop_not_a_recreate() {
 async fn rollback_of_a_delete_that_landed_recreates_the_alias() {
     let uuid = "22222222-2222-4222-8222-222222222222";
     let mut routes = HashMap::new();
+    routes.insert(alias_get_path(uuid), serde_json::json!([]));
     routes.insert(
-        rustopnsmcp_core::endpoints::aliases_get_item(uuid),
-        serde_json::json!([]),
-    );
-    routes.insert(
-        rustopnsmcp_core::endpoints::ALIASES_ADD_ITEM.to_owned(),
+        ResourceKind::Alias.spec().add.to_owned(),
         serde_json::json!({"result": "saved", "uuid": "33333333-3333-4333-8333-333333333333"}),
     );
     let client = client_against(routes).await;
@@ -284,7 +297,7 @@ async fn rollback_of_a_rule_delete_that_still_exists_is_a_noop_not_a_recreate() 
     let uuid = "44444444-4444-4444-8444-444444444444";
     let mut routes = HashMap::new();
     routes.insert(
-        rustopnsmcp_core::endpoints::filter_get_rule(uuid),
+        rule_get_path(uuid),
         serde_json::json!({
             "rule": {
                 "description": "still_here",
@@ -320,12 +333,9 @@ async fn rollback_of_a_rule_delete_that_still_exists_is_a_noop_not_a_recreate() 
 async fn rollback_of_a_rule_delete_that_landed_recreates_the_rule() {
     let uuid = "55555555-5555-4555-8555-555555555555";
     let mut routes = HashMap::new();
+    routes.insert(rule_get_path(uuid), serde_json::json!([]));
     routes.insert(
-        rustopnsmcp_core::endpoints::filter_get_rule(uuid),
-        serde_json::json!([]),
-    );
-    routes.insert(
-        rustopnsmcp_core::endpoints::FILTER_ADD_RULE.to_owned(),
+        ResourceKind::Rule.spec().add.to_owned(),
         serde_json::json!({"result": "saved", "uuid": "66666666-6666-4666-8666-666666666666"}),
     );
     let client = client_against(routes).await;
@@ -351,7 +361,7 @@ async fn rollback_of_a_rule_delete_that_landed_recreates_the_rule() {
 async fn a_200_with_result_failed_on_set_rule_is_a_refusal() {
     let uuid = "44444444-4444-4444-4444-444444444444";
     let routes = HashMap::from([(
-        rustopnsmcp_core::endpoints::filter_set_rule(uuid),
+        rule_set_path(uuid),
         serde_json::json!({
             "result": "failed",
             "validations": { "rule.interface": "Please specify a valid interface." },
@@ -360,7 +370,11 @@ async fn a_200_with_result_failed_on_set_rule_is_a_refusal() {
     let client = client_against(routes).await;
 
     let error = client
-        .set_rule(uuid, &serde_json::json!({ "interface": "nonexistent" }))
+        .set_item(
+            ResourceKind::Rule,
+            uuid,
+            &serde_json::json!({ "interface": "nonexistent" }),
+        )
         .await
         .expect_err("a 200 carrying result=failed must not be treated as saved");
 
@@ -401,10 +415,7 @@ fn alias_template() -> serde_json::Value {
 #[tokio::test]
 async fn fetch_resource_reads_the_alias_default_template_as_not_found() {
     let uuid = "55555555-5555-4555-8555-555555555555";
-    let routes = HashMap::from([(
-        rustopnsmcp_core::endpoints::aliases_get_item(uuid),
-        alias_template(),
-    )]);
+    let routes = HashMap::from([(alias_get_path(uuid), alias_template())]);
     let client = client_against(routes).await;
 
     let fetched = client
@@ -421,7 +432,7 @@ async fn fetch_resource_reads_the_alias_default_template_as_not_found() {
 async fn fetch_resource_still_returns_a_real_alias() {
     let uuid = "66666666-6666-4666-8666-666666666666";
     let routes = HashMap::from([(
-        rustopnsmcp_core::endpoints::aliases_get_item(uuid),
+        alias_get_path(uuid),
         rustopnsmcp_core::testing::fixture("alias_get_item"),
     )]);
     let client = client_against(routes).await;
@@ -441,26 +452,25 @@ async fn fetch_resource_still_returns_a_real_alias() {
 #[tokio::test]
 async fn a_delete_followed_by_the_default_template_is_applied() {
     use rustopnsmcp_core::changeset::{Preimage, State, apply_sequentially};
-    use rustopnsmcp_core::endpoints as ep;
 
     let uuid = "77777777-7777-4777-8777-777777777777";
     let routes = HashMap::from([
         (
-            ep::aliases_get_item(uuid),
+            alias_get_path(uuid),
             rustopnsmcp_core::testing::fixture("alias_get_item"),
         ),
         (
-            ep::aliases_del_item(uuid),
+            alias_del_path(uuid),
             serde_json::json!({"result": "deleted"}),
         ),
         (
-            ep::ALIASES_RECONFIGURE.to_owned(),
+            ResourceKind::Alias.spec().commit.to_owned(),
             serde_json::json!({"status": "ok"}),
         ),
     ]);
     let swaps = HashMap::from([(
-        ep::aliases_del_item(uuid),
-        (ep::aliases_get_item(uuid), alias_template()),
+        alias_del_path(uuid),
+        (alias_get_path(uuid), alias_template()),
     )]);
     let client = client_against_with_swaps(routes, swaps).await;
 
@@ -484,10 +494,7 @@ async fn capturing_a_preimage_of_a_missing_alias_is_refused_as_not_found() {
     use rustopnsmcp_core::error::OpnsenseError;
 
     let uuid = "88888888-8888-4888-8888-888888888888";
-    let routes = HashMap::from([(
-        rustopnsmcp_core::endpoints::aliases_get_item(uuid),
-        alias_template(),
-    )]);
+    let routes = HashMap::from([(alias_get_path(uuid), alias_template())]);
     let client = client_against(routes).await;
 
     // Static labels: CodeQL rust/cleartext-logging flags uuid-derived assert messages.
@@ -520,13 +527,13 @@ async fn capturing_a_preimage_of_a_missing_alias_is_refused_as_not_found() {
 #[tokio::test]
 async fn reconfigure_filter_accepts_configds_uppercase_ok() {
     let routes = HashMap::from([(
-        rustopnsmcp_core::endpoints::FILTER_APPLY.to_owned(),
+        ResourceKind::Rule.spec().commit.to_owned(),
         serde_json::json!({"status": "OK\n\n"}),
     )]);
     let client = client_against(routes).await;
 
     client
-        .reconfigure_filter()
+        .commit(ResourceKind::Rule)
         .await
         .expect("configd's OK is success");
 }
@@ -536,16 +543,15 @@ async fn reconfigure_filter_accepts_configds_uppercase_ok() {
 #[tokio::test]
 async fn a_rule_create_whose_apply_answers_configd_ok_is_applied() {
     use rustopnsmcp_core::changeset::{Preimage, State, apply_sequentially};
-    use rustopnsmcp_core::endpoints as ep;
 
     let uuid = "99999999-9999-4999-8999-999999999999";
     let routes = HashMap::from([
         (
-            ep::FILTER_ADD_RULE.to_owned(),
+            ResourceKind::Rule.spec().add.to_owned(),
             serde_json::json!({"result": "saved", "uuid": uuid}),
         ),
         (
-            ep::filter_get_rule(uuid),
+            rule_get_path(uuid),
             serde_json::json!({"rule": {
                 "description": "p3-live",
                 "action": {"pass": {"value": "Pass", "selected": 1}},
@@ -553,7 +559,7 @@ async fn a_rule_create_whose_apply_answers_configd_ok_is_applied() {
             }}),
         ),
         (
-            ep::FILTER_APPLY.to_owned(),
+            ResourceKind::Rule.spec().commit.to_owned(),
             serde_json::json!({"status": "OK\n\n"}),
         ),
     ]);

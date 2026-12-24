@@ -32,8 +32,8 @@ workflows.
 **Verified against OPNsense 26.7.5 (opnsense-lab):** reads, the configuration
 fingerprint, alias and filter-rule change sets, and a forced partial apply.
 
-v1.0 will cover OPNsense reads, governed alias and filter-rule writes through
-mecmcp change sets (plan, digest, approval, apply with a drift check), scoped
+v1.0 will cover OPNsense reads and governed writes (aliases, filter rules, NAT,
+static routes, VLANs, virtual IPs, Dnsmasq hosts) through mecmcp change sets (plan, digest, approval, apply with a drift check), scoped
 tokens and audit, all over the OPNsense REST API with an API key and secret
 from the environment or an owner-only file; TLS is always verified.
 
@@ -41,7 +41,11 @@ Limits, stated plainly:
 
 - Writes persist to `config.xml` immediately and take effect on `apply`; a
   partial apply is a reachable, reported outcome.
-- `confirm_timeout_mins` is refused until filter-rule commit-confirm lands.
+- Applying filter rules opens a confirm window that this server enforces, not the
+  firewall (OPNsense 26.7 removed savepoints). A rule that cuts the server off
+  also blocks the revert until it can reach the firewall again.
+- Virtual IPs in CARP mode cannot be changed, and outbound NAT only in hybrid or
+  manual mode.
 - Automatic and legacy filter rules can be listed but not changed.
 - Not yet released.
 
@@ -50,7 +54,7 @@ Limits, stated plainly:
 | Group | Tools |
 |---|---|
 | Fleet | `get_device_list`, `gather_device_facts`, `opnsmcp_status`, `add_device`, `reload_devices` |
-| Reads | `get_opnsense_system_status`, `get_opnsense_firmware_status`, `list_opnsense_interfaces`, `list_opnsense_firewall_rules`, `list_opnsense_aliases`, `get_opnsense_feed_status`, `list_opnsense_nat_rules`, `list_opnsense_routes`, `list_opnsense_gateways`, `list_opnsense_dhcp_leases` |
+| Reads | `get_opnsense_system_status`, `get_opnsense_firmware_status`, `list_opnsense_interfaces`, `list_opnsense_firewall_rules`, `list_opnsense_aliases`, `get_opnsense_feed_status`, `list_opnsense_nat_rules`, `list_opnsense_routes`, `list_opnsense_vlans`, `list_opnsense_virtual_ips`, `list_opnsense_dhcp_hosts`, `list_opnsense_gateways`, `list_opnsense_dhcp_leases` |
 | Diagnostics | `list_opnsense_pf_states`, `list_opnsense_arp`, `list_opnsense_ndp`, `get_opnsense_pf_statistics`, `list_opnsense_firewall_log`, `get_opnsense_activity`, `get_opnsense_carp_status` |
 | VPN, DHCP, DNS, routing | `get_opnsense_vpn_report`, `list_opnsense_dhcpv6_leases`, `list_opnsense_unbound_overrides`, `get_opnsense_unbound_stats`, `list_opnsense_frr_bgp_neighbors`, `list_opnsense_frr_routes` |
 | Backups, certificates, accounts | `list_opnsense_config_backups`, `get_opnsense_config_backup`, `get_opnsense_config_backup_diff`, `get_opnsense_cert_expiry_report`, `list_opnsense_users`, `list_opnsense_groups` |

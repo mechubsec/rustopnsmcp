@@ -21,10 +21,18 @@ pub struct Outcome {
     pub attempted_and_failed: Vec<StagedMutation>,
     /// Mutations that were never attempted due to prior failure.
     pub never_attempted: Vec<StagedMutation>,
+    /// Why the first write that did not land was refused or lost, or why
+    /// nothing was written. Carries the device's own words.
+    #[serde(default)]
+    pub failure: Option<String>,
     /// Rollback operations that failed.
     pub rollback_failures: Vec<String>,
     /// Why `reconfigure` could not confirm the apply, when it could not.
     pub verification_failure: Option<String>,
+    /// The device-assigned UUID of each create that landed, by mutation
+    /// index, so a later revert can delete it.
+    #[serde(default)]
+    pub created_uuids: std::collections::HashMap<usize, String>,
 }
 
 /// The state of a change set after apply.
@@ -155,21 +163,26 @@ where
 {
     // Refuse if the device moved under the approval, and refuse equally when
     // the check itself could not be completed.
-    if !matches!(
-        controller.preimage_matches(preimage, mutations).await,
-        Ok(true)
-    ) {
+    let stale = match controller.preimage_matches(preimage, mutations).await {
+        Ok(true) => None,
+        Ok(false) => Some("a resource changed since the plan was made".to_owned()),
+        Err(error) => Some(format!("the resources could not be re-read: {error}")),
+    };
+    if stale.is_some() {
         return Outcome {
             state: State::RefusedStale,
+            failure: stale,
             succeeded: Vec::new(),
             failed: mutations.to_vec(),
             attempted_and_failed: Vec::new(),
             never_attempted: mutations.to_vec(),
             rollback_failures: Vec::new(),
             verification_failure: None,
+            created_uuids: std::collections::HashMap::new(),
         };
     }
 
+    let mut failure = None;
     let mut succeeded = Vec::new();
     let mut attempted_and_failed = Vec::new();
     let mut never_attempted = Vec::new();
@@ -212,6 +225,7 @@ where
                         }
                     }
                     Ok(Reconciled::NotApplied) => {
+                        failure = Some(error.to_string());
                         attempted_and_failed.push(mutation.clone());
                         never_attempted.extend(mutations[index + 1..].iter().cloned());
                         // A create confirmed not to have landed has nothing
@@ -226,6 +240,7 @@ where
                         break;
                     }
                     Err(_) => {
+                        failure = Some(error.to_string());
                         attempted_and_failed.push(mutation.clone());
                         never_attempted.extend(mutations[index + 1..].iter().cloned());
                         // The reconciliation check itself failed: whether
@@ -243,7 +258,8 @@ where
                     }
                 }
             }
-            Err(_) => {
+            Err(error) => {
+                failure = Some(error.to_string());
                 attempted_and_failed.push(mutation.clone());
                 never_attempted.extend(mutations[index + 1..].iter().cloned());
                 break;
@@ -282,12 +298,14 @@ where
 
         return Outcome {
             state,
+            failure,
             succeeded,
             failed,
             attempted_and_failed,
             never_attempted,
             rollback_failures,
             verification_failure: None,
+            created_uuids: std::collections::HashMap::new(),
         };
     }
 
@@ -299,12 +317,14 @@ where
     let Some(kind) = mutations.first().map(StagedMutation::kind) else {
         return Outcome {
             state: State::Applied,
+            failure: None,
             succeeded,
             failed: Vec::new(),
             attempted_and_failed: Vec::new(),
             never_attempted: Vec::new(),
             rollback_failures: Vec::new(),
             verification_failure: None,
+            created_uuids: std::collections::HashMap::new(),
         };
     };
     match controller.reconfigure(kind).await {
@@ -316,12 +336,14 @@ where
                 };
             Outcome {
                 state,
+                failure: None,
                 succeeded,
                 failed: Vec::new(),
                 attempted_and_failed: Vec::new(),
                 never_attempted: Vec::new(),
                 rollback_failures: Vec::new(),
                 verification_failure,
+                created_uuids,
             }
         }
         Err(error) => {
@@ -333,21 +355,25 @@ where
             match rollback_to_preimage(controller, preimage, &succeeded, &created_uuids).await {
                 Ok(()) => Outcome {
                     state: State::NotLoaded,
+                    failure: None,
                     succeeded: Vec::new(),
                     failed: succeeded,
                     attempted_and_failed: Vec::new(),
                     never_attempted: Vec::new(),
                     rollback_failures: Vec::new(),
                     verification_failure,
+                    created_uuids: std::collections::HashMap::new(),
                 },
                 Err(rollback_failures) => Outcome {
                     state: State::PartialRollbackFailed,
+                    failure: None,
                     succeeded,
                     failed: Vec::new(),
                     attempted_and_failed: Vec::new(),
                     never_attempted: Vec::new(),
                     rollback_failures,
                     verification_failure,
+                    created_uuids,
                 },
             }
         }
@@ -666,6 +692,23 @@ mod tests {
         assert!(outcome.failed.is_empty());
     }
 
+    /// A caller cannot fix a refused write without the device's reason.
+    #[tokio::test]
+    async fn a_refused_write_reports_the_reason_the_device_gave() {
+        let controller = MockController::new();
+        controller.apply_results.lock().unwrap().push_back(Err(
+            crate::error::OpnsenseError::WriteRefused("target: not a valid address".to_owned()),
+        ));
+        let preimage = Preimage::from_resources(Vec::new());
+        let outcome = apply_sequentially(&controller, &preimage, &two_creates()).await;
+        assert_eq!(outcome.state, State::Partial);
+        assert!(
+            outcome
+                .failure
+                .is_some_and(|reason| reason.contains("target: not a valid address"))
+        );
+    }
+
     /// A timeout on the first create that reconciliation confirms did *not*
     /// land must behave exactly like a definite failure: stop, and roll back
     /// nothing (there was nothing to roll back for that mutation) while
@@ -691,6 +734,7 @@ mod tests {
         assert_eq!(outcome.state, State::Partial);
         assert_eq!(outcome.succeeded.len(), 1);
         assert_eq!(outcome.attempted_and_failed.len(), 1);
+        assert_eq!(outcome.failure, Some(timeout_error().to_string()));
         // Only the first (successful) mutation is rolled back.
         assert_eq!(controller.rollback_log.lock().unwrap().len(), 1);
         assert_eq!(
@@ -874,5 +918,55 @@ mod tests {
 
         assert_eq!(outcome.state, State::Applied);
         assert!(outcome.verification_failure.is_none());
+    }
+
+    /// A revert after a confirm window needs the UUIDs the creates were given.
+    #[tokio::test]
+    async fn an_applied_outcome_carries_the_uuid_of_each_create() {
+        let controller = MockController::new();
+        controller
+            .apply_results
+            .lock()
+            .unwrap()
+            .extend([Ok(Some("uuid-a".to_owned())), Ok(Some("uuid-b".to_owned()))]);
+        let preimage = Preimage::from_resources(Vec::new());
+        let outcome = apply_sequentially(&controller, &preimage, &two_creates()).await;
+
+        assert_eq!(outcome.state, State::Applied);
+        assert_eq!(
+            outcome.created_uuids.get(&0).map(String::as_str),
+            Some("uuid-a")
+        );
+        assert_eq!(
+            outcome.created_uuids.get(&1).map(String::as_str),
+            Some("uuid-b")
+        );
+    }
+
+    /// A retry after a partial revert must not undo the same mutation twice.
+    #[tokio::test]
+    async fn rollback_remaining_skips_what_an_earlier_pass_undid() {
+        let controller = MockController::new();
+        let preimage = Preimage::from_resources(Vec::new());
+        let created =
+            std::collections::HashMap::from([(0, "uuid-a".to_owned()), (1, "uuid-b".to_owned())]);
+        let mutations = two_creates();
+        let mut done = std::collections::BTreeSet::from([1]);
+
+        super::super::rollback::rollback_remaining(
+            &controller,
+            &preimage,
+            &mutations,
+            &created,
+            &mut done,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            *controller.rollback_log.lock().unwrap(),
+            [mutations[0].preview()]
+        );
+        assert_eq!(done, std::collections::BTreeSet::from([0, 1]));
     }
 }

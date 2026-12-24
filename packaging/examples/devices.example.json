@@ -1,5 +1,11 @@
 {
   "version": 1,
+  "policy": {
+    "allow": [
+      "create rule",
+      "update"
+    ]
+  },
   "devices": {
     "fw-1": {
       "endpoint": "https://fw-1.example.org",

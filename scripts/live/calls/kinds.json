@@ -1,0 +1,1770 @@
+[
+ {
+  "name": "baseline",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "baseline": "/fingerprint"
+  }
+ },
+ {
+  "name": "port_forward: before",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  },
+  "pointers": {
+   "/fingerprint": "$baseline"
+  }
+ },
+ {
+  "name": "port_forward: plan create",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "create",
+     "resource": "port_forward",
+     "body": {
+      "interface": "lan",
+      "ipprotocol": "inet",
+      "protocol": "tcp",
+      "source": {
+       "network": "any"
+      },
+      "destination": {
+       "network": "192.0.2.50",
+       "port": "8443"
+      },
+      "target": "192.0.2.10",
+      "local-port": "443",
+      "disabled": "1",
+      "descr": "p5_live_port_forward"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "port_forward: create",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  },
+  "save": {
+   "uuid": "/created_uuids/0"
+  }
+ },
+ {
+  "name": "port_forward: created",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  }
+ },
+ {
+  "name": "port_forward: plan update",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "update",
+     "resource": "port_forward",
+     "uuid": "$uuid",
+     "body": {
+      "descr": "p5_live_port_forward_edited"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "port_forward: update",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  }
+ },
+ {
+  "name": "port_forward: updated",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint",
+   "edited": "/fingerprint"
+  }
+ },
+ {
+  "name": "port_forward: plan a refused batch",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "update",
+     "resource": "port_forward",
+     "uuid": "$uuid",
+     "body": {
+      "descr": "p5_live_port_forward_undone"
+     }
+    },
+    {
+     "operation": "create",
+     "resource": "port_forward",
+     "body": {
+      "interface": "nosuchif",
+      "ipprotocol": "inet",
+      "protocol": "tcp",
+      "source": {
+       "network": "any"
+      },
+      "destination": {
+       "network": "192.0.2.50",
+       "port": "8443"
+      },
+      "target": "192.0.2.10",
+      "local-port": "443",
+      "disabled": "1",
+      "descr": "p5_live_port_forward_bad"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "port_forward: partial, rolled back",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "error",
+  "pointers": {
+   "/state": "^partial$",
+   "/succeeded": "^1$",
+   "/failed": "^1$",
+   "/rollback_failures": "^\\[\\]$"
+  }
+ },
+ {
+  "name": "port_forward: rollback restored it",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  },
+  "pointers": {
+   "/fingerprint": "$edited"
+  }
+ },
+ {
+  "name": "port_forward: plan delete",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "delete",
+     "resource": "port_forward",
+     "uuid": "$uuid"
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "port_forward: delete",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  }
+ },
+ {
+  "name": "outbound_nat: before",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  },
+  "pointers": {
+   "/fingerprint": "$baseline"
+  }
+ },
+ {
+  "name": "outbound_nat: plan create",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "create",
+     "resource": "outbound_nat",
+     "body": {
+      "interface": "wan",
+      "ipprotocol": "inet",
+      "source_net": "192.0.2.0/24",
+      "destination_net": "any",
+      "target": "192.0.2.60",
+      "enabled": "0",
+      "description": "p5_live_outbound_nat"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "outbound_nat: create",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  },
+  "save": {
+   "uuid": "/created_uuids/0"
+  }
+ },
+ {
+  "name": "outbound_nat: created",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  }
+ },
+ {
+  "name": "outbound_nat: plan update",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "update",
+     "resource": "outbound_nat",
+     "uuid": "$uuid",
+     "body": {
+      "description": "p5_live_outbound_nat_edited"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "outbound_nat: update",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  }
+ },
+ {
+  "name": "outbound_nat: updated",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint",
+   "edited": "/fingerprint"
+  }
+ },
+ {
+  "name": "outbound_nat: plan a refused batch",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "update",
+     "resource": "outbound_nat",
+     "uuid": "$uuid",
+     "body": {
+      "description": "p5_live_outbound_nat_undone"
+     }
+    },
+    {
+     "operation": "create",
+     "resource": "outbound_nat",
+     "body": {
+      "interface": "nosuchif",
+      "ipprotocol": "inet",
+      "source_net": "192.0.2.0/24",
+      "destination_net": "any",
+      "target": "192.0.2.60",
+      "enabled": "0",
+      "description": "p5_live_outbound_nat_bad"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "outbound_nat: partial, rolled back",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "error",
+  "pointers": {
+   "/state": "^partial$",
+   "/succeeded": "^1$",
+   "/failed": "^1$",
+   "/rollback_failures": "^\\[\\]$"
+  }
+ },
+ {
+  "name": "outbound_nat: rollback restored it",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  },
+  "pointers": {
+   "/fingerprint": "$edited"
+  }
+ },
+ {
+  "name": "outbound_nat: plan delete",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "delete",
+     "resource": "outbound_nat",
+     "uuid": "$uuid"
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "outbound_nat: delete",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  }
+ },
+ {
+  "name": "one_to_one_nat: before",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  },
+  "pointers": {
+   "/fingerprint": "$baseline"
+  }
+ },
+ {
+  "name": "one_to_one_nat: plan create",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "create",
+     "resource": "one_to_one_nat",
+     "body": {
+      "interface": "wan",
+      "type": "binat",
+      "source_net": "192.0.2.10",
+      "destination_net": "any",
+      "external": "192.0.2.61",
+      "enabled": "0",
+      "description": "p5_live_one_to_one_nat"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "one_to_one_nat: create",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  },
+  "save": {
+   "uuid": "/created_uuids/0"
+  }
+ },
+ {
+  "name": "one_to_one_nat: created",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  }
+ },
+ {
+  "name": "one_to_one_nat: plan update",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "update",
+     "resource": "one_to_one_nat",
+     "uuid": "$uuid",
+     "body": {
+      "description": "p5_live_one_to_one_nat_edited"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "one_to_one_nat: update",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  }
+ },
+ {
+  "name": "one_to_one_nat: updated",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint",
+   "edited": "/fingerprint"
+  }
+ },
+ {
+  "name": "one_to_one_nat: plan a refused batch",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "update",
+     "resource": "one_to_one_nat",
+     "uuid": "$uuid",
+     "body": {
+      "description": "p5_live_one_to_one_nat_undone"
+     }
+    },
+    {
+     "operation": "create",
+     "resource": "one_to_one_nat",
+     "body": {
+      "interface": "nosuchif",
+      "type": "binat",
+      "source_net": "192.0.2.10",
+      "destination_net": "any",
+      "external": "192.0.2.61",
+      "enabled": "0",
+      "description": "p5_live_one_to_one_nat_bad"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "one_to_one_nat: partial, rolled back",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "error",
+  "pointers": {
+   "/state": "^partial$",
+   "/succeeded": "^1$",
+   "/failed": "^1$",
+   "/rollback_failures": "^\\[\\]$"
+  }
+ },
+ {
+  "name": "one_to_one_nat: rollback restored it",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  },
+  "pointers": {
+   "/fingerprint": "$edited"
+  }
+ },
+ {
+  "name": "one_to_one_nat: plan delete",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "delete",
+     "resource": "one_to_one_nat",
+     "uuid": "$uuid"
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "one_to_one_nat: delete",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  }
+ },
+ {
+  "name": "npt: before",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  },
+  "pointers": {
+   "/fingerprint": "$baseline"
+  }
+ },
+ {
+  "name": "npt: plan create",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "create",
+     "resource": "npt",
+     "body": {
+      "interface": "wan",
+      "source_net": "2001:db8:1::/64",
+      "destination_net": "2001:db8:2::/64",
+      "enabled": "0",
+      "description": "p5_live_npt"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "npt: create",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  },
+  "save": {
+   "uuid": "/created_uuids/0"
+  }
+ },
+ {
+  "name": "npt: created",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  }
+ },
+ {
+  "name": "npt: plan update",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "update",
+     "resource": "npt",
+     "uuid": "$uuid",
+     "body": {
+      "description": "p5_live_npt_edited"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "npt: update",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  }
+ },
+ {
+  "name": "npt: updated",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint",
+   "edited": "/fingerprint"
+  }
+ },
+ {
+  "name": "npt: plan a refused batch",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "update",
+     "resource": "npt",
+     "uuid": "$uuid",
+     "body": {
+      "description": "p5_live_npt_undone"
+     }
+    },
+    {
+     "operation": "create",
+     "resource": "npt",
+     "body": {
+      "interface": "nosuchif",
+      "source_net": "2001:db8:1::/64",
+      "destination_net": "2001:db8:2::/64",
+      "enabled": "0",
+      "description": "p5_live_npt_bad"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "npt: partial, rolled back",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "error",
+  "pointers": {
+   "/state": "^partial$",
+   "/succeeded": "^1$",
+   "/failed": "^1$",
+   "/rollback_failures": "^\\[\\]$"
+  }
+ },
+ {
+  "name": "npt: rollback restored it",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  },
+  "pointers": {
+   "/fingerprint": "$edited"
+  }
+ },
+ {
+  "name": "npt: plan delete",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "delete",
+     "resource": "npt",
+     "uuid": "$uuid"
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "npt: delete",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  }
+ },
+ {
+  "name": "route: before",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  },
+  "pointers": {
+   "/fingerprint": "$baseline"
+  }
+ },
+ {
+  "name": "route: plan create",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "create",
+     "resource": "route",
+     "body": {
+      "network": "198.51.100.0/24",
+      "gateway": "WAN_DHCP",
+      "enabled": "0",
+      "descr": "p5_live_route"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "route: create",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  },
+  "save": {
+   "uuid": "/created_uuids/0"
+  }
+ },
+ {
+  "name": "route: created",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  }
+ },
+ {
+  "name": "route: plan update",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "update",
+     "resource": "route",
+     "uuid": "$uuid",
+     "body": {
+      "descr": "p5_live_route_edited"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "route: update",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  }
+ },
+ {
+  "name": "route: updated",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint",
+   "edited": "/fingerprint"
+  }
+ },
+ {
+  "name": "route: plan a refused batch",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "update",
+     "resource": "route",
+     "uuid": "$uuid",
+     "body": {
+      "descr": "p5_live_route_undone"
+     }
+    },
+    {
+     "operation": "create",
+     "resource": "route",
+     "body": {
+      "network": "198.51.100.0/24",
+      "gateway": "NOSUCHGW",
+      "enabled": "0",
+      "descr": "p5_live_route_bad"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "route: partial, rolled back",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "error",
+  "pointers": {
+   "/state": "^partial$",
+   "/succeeded": "^1$",
+   "/failed": "^1$",
+   "/rollback_failures": "^\\[\\]$"
+  }
+ },
+ {
+  "name": "route: rollback restored it",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  },
+  "pointers": {
+   "/fingerprint": "$edited"
+  }
+ },
+ {
+  "name": "route: plan delete",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "delete",
+     "resource": "route",
+     "uuid": "$uuid"
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "route: delete",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  }
+ },
+ {
+  "name": "vlan: before",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  },
+  "pointers": {
+   "/fingerprint": "$baseline"
+  }
+ },
+ {
+  "name": "vlan: plan create",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "create",
+     "resource": "vlan",
+     "body": {
+      "if": "vtnet1",
+      "tag": "3999",
+      "pcp": "0",
+      "descr": "p5_live_vlan"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "vlan: create",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  },
+  "save": {
+   "uuid": "/created_uuids/0"
+  }
+ },
+ {
+  "name": "vlan: created",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  }
+ },
+ {
+  "name": "vlan: plan update",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "update",
+     "resource": "vlan",
+     "uuid": "$uuid",
+     "body": {
+      "descr": "p5_live_vlan_edited"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "vlan: update",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  }
+ },
+ {
+  "name": "vlan: updated",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint",
+   "edited": "/fingerprint"
+  }
+ },
+ {
+  "name": "vlan: plan a refused batch",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "update",
+     "resource": "vlan",
+     "uuid": "$uuid",
+     "body": {
+      "descr": "p5_live_vlan_undone"
+     }
+    },
+    {
+     "operation": "create",
+     "resource": "vlan",
+     "body": {
+      "if": "vtnet1",
+      "tag": "5000",
+      "pcp": "0",
+      "descr": "p5_live_vlan_bad"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "vlan: partial, rolled back",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "error",
+  "pointers": {
+   "/state": "^partial$",
+   "/succeeded": "^1$",
+   "/failed": "^1$",
+   "/rollback_failures": "^\\[\\]$"
+  }
+ },
+ {
+  "name": "vlan: rollback restored it",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  },
+  "pointers": {
+   "/fingerprint": "$edited"
+  }
+ },
+ {
+  "name": "vlan: plan delete",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "delete",
+     "resource": "vlan",
+     "uuid": "$uuid"
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "vlan: delete",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  }
+ },
+ {
+  "name": "vip: before",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  },
+  "pointers": {
+   "/fingerprint": "$baseline"
+  }
+ },
+ {
+  "name": "vip: plan create",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "create",
+     "resource": "vip",
+     "body": {
+      "interface": "lan",
+      "mode": "ipalias",
+      "network": "192.0.2.77/32",
+      "descr": "p5_live_vip"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "vip: create",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  },
+  "save": {
+   "uuid": "/created_uuids/0"
+  }
+ },
+ {
+  "name": "vip: created",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  }
+ },
+ {
+  "name": "vip: plan update",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "update",
+     "resource": "vip",
+     "uuid": "$uuid",
+     "body": {
+      "descr": "p5_live_vip_edited"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "vip: update",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  }
+ },
+ {
+  "name": "vip: updated",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint",
+   "edited": "/fingerprint"
+  }
+ },
+ {
+  "name": "vip: plan a refused batch",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "update",
+     "resource": "vip",
+     "uuid": "$uuid",
+     "body": {
+      "descr": "p5_live_vip_undone"
+     }
+    },
+    {
+     "operation": "create",
+     "resource": "vip",
+     "body": {
+      "interface": "lan",
+      "mode": "ipalias",
+      "network": "bogus",
+      "descr": "p5_live_vip_bad"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "vip: partial, rolled back",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "error",
+  "pointers": {
+   "/state": "^partial$",
+   "/succeeded": "^1$",
+   "/failed": "^1$",
+   "/rollback_failures": "^\\[\\]$"
+  }
+ },
+ {
+  "name": "vip: rollback restored it",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  },
+  "pointers": {
+   "/fingerprint": "$edited"
+  }
+ },
+ {
+  "name": "vip: plan delete",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "delete",
+     "resource": "vip",
+     "uuid": "$uuid"
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "vip: delete",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  }
+ },
+ {
+  "name": "dhcp_host: before",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  },
+  "pointers": {
+   "/fingerprint": "$baseline"
+  }
+ },
+ {
+  "name": "dhcp_host: plan create",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "create",
+     "resource": "dhcp_host",
+     "body": {
+      "host": "p5-live",
+      "ip": "192.0.2.88",
+      "hwaddr": "02:00:00:00:00:01",
+      "descr": "p5_live_dhcp_host"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "dhcp_host: create",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  },
+  "save": {
+   "uuid": "/created_uuids/0"
+  }
+ },
+ {
+  "name": "dhcp_host: created",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  }
+ },
+ {
+  "name": "dhcp_host: plan update",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "update",
+     "resource": "dhcp_host",
+     "uuid": "$uuid",
+     "body": {
+      "descr": "p5_live_dhcp_host_edited"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "dhcp_host: update",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  }
+ },
+ {
+  "name": "dhcp_host: updated",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint",
+   "edited": "/fingerprint"
+  }
+ },
+ {
+  "name": "dhcp_host: plan a refused batch",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "update",
+     "resource": "dhcp_host",
+     "uuid": "$uuid",
+     "body": {
+      "descr": "p5_live_dhcp_host_undone"
+     }
+    },
+    {
+     "operation": "create",
+     "resource": "dhcp_host",
+     "body": {
+      "host": "p5-live",
+      "ip": "bogus",
+      "hwaddr": "02:00:00:00:00:01",
+      "descr": "p5_live_dhcp_host_bad"
+     }
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "dhcp_host: partial, rolled back",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "error",
+  "pointers": {
+   "/state": "^partial$",
+   "/succeeded": "^1$",
+   "/failed": "^1$",
+   "/rollback_failures": "^\\[\\]$"
+  }
+ },
+ {
+  "name": "dhcp_host: rollback restored it",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "save": {
+   "fp": "/fingerprint"
+  },
+  "pointers": {
+   "/fingerprint": "$edited"
+  }
+ },
+ {
+  "name": "dhcp_host: plan delete",
+  "tool": "create_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "expected_fingerprint": "$fp",
+   "actions": [
+    {
+     "operation": "delete",
+     "resource": "dhcp_host",
+     "uuid": "$uuid"
+    }
+   ]
+  },
+  "expect": "ok",
+  "save": {
+   "cs": "/change_set_id",
+   "digest": "/plan_digest"
+  }
+ },
+ {
+  "name": "dhcp_host: delete",
+  "tool": "apply_opnsense_change_set",
+  "arguments": {
+   "device": "opnsense-lab",
+   "change_set_id": "$cs",
+   "expected_digest": "$digest",
+   "expected_fingerprint": "$fp"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/state": "^applied$"
+  }
+ },
+ {
+  "name": "back at baseline",
+  "tool": "get_opnsense_config_fingerprint",
+  "arguments": {
+   "device": "opnsense-lab"
+  },
+  "expect": "ok",
+  "pointers": {
+   "/fingerprint": "$baseline"
+  }
+ }
+]

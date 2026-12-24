@@ -11,7 +11,9 @@
 //! `deny_unknown_fields` makes an inline key or secret a parse error rather
 //! than an ignored field.
 
+use crate::changeset::preimage::StagedMutation;
 use crate::error::OpnsenseError;
+use crate::policy::{WritePolicy, check_writes};
 use mecmcp_inventory::{FileInventory, Inventory, InventoryError};
 use mecmcp_secret::{OutboundSecret, SecretLimits, load_from_env, load_from_file};
 use serde::{Deserialize, Serialize};
@@ -42,6 +44,12 @@ pub struct Device {
     /// the only way to reach such a device.
     #[serde(default)]
     pub ca_pem_path: Option<PathBuf>,
+    /// Write policy added to the top-level `policy` for this device.
+    ///
+    /// Read from `devices.json` only: never serialized, so `add_device`
+    /// cannot write one.
+    #[serde(default, skip_serializing)]
+    pub policy: Option<WritePolicy>,
 }
 
 impl Device {
@@ -166,7 +174,7 @@ impl Device {
 
 /// The loaded device inventory, hot-reloadable on SIGHUP.
 pub struct DeviceRegistry {
-    inner: FileInventory<Device, ()>,
+    inner: FileInventory<Device, WritePolicy>,
     /// Serializes the read-modify-write-reload in [`Self::add_device`].
     ///
     /// Without it, two concurrent `add_device` calls (or one racing a
@@ -215,6 +223,26 @@ impl DeviceRegistry {
             .map_err(|_| OpnsenseError::Config(format!("unknown device: {name}")))
     }
 
+    /// Check staged mutations against the device's write policy.
+    ///
+    /// # Errors
+    /// Returns [`OpnsenseError::Config`] for an unknown device and
+    /// [`OpnsenseError::WriteRefused`] for the first mutation the policy
+    /// refuses, or for every write when the device has no policy.
+    pub fn check_writes(
+        &self,
+        device: &str,
+        mutations: &[StagedMutation],
+    ) -> Result<(), OpnsenseError> {
+        let entry = self.get(device)?;
+        check_writes(
+            device,
+            self.inner.get_policy().as_ref(),
+            entry.policy.as_ref(),
+            mutations,
+        )
+    }
+
     /// Add a device to `devices.json` and reload.
     ///
     /// The file is rewritten through a same-directory temporary created
@@ -241,6 +269,11 @@ impl DeviceRegistry {
     pub fn add_device(&self, name: &str, mut device: Device) -> Result<usize, OpnsenseError> {
         mecmcp_inventory::validate_device_name(name)
             .map_err(|error| OpnsenseError::Config(error.to_string()))?;
+        if device.policy.is_some() {
+            return Err(OpnsenseError::Config(
+                "add_device cannot set a write policy; edit devices.json by hand".to_owned(),
+            ));
+        }
         device.validate()?;
         self.require_credentials_confined(&mut device)?;
         crate::client::OpnsenseClient::new(device.clone())?;
