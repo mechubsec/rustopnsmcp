@@ -50,9 +50,9 @@ RUN touch rustopnsmcp/src/main.rs rustopnsmcp-core/src/lib.rs && \
 # below take the parent directories (holding only rustopnsmcp/): copying an
 # empty directory's contents creates the destination 0755 and drops the mode,
 # whereas a copied entry keeps its own.
-RUN mkdir -p /image/etc/rustopnsmcp /image/var/lib/rustopnsmcp && \
+RUN mkdir -p /image/etc/rustopnsmcp /image/var/lib/rustopnsmcp/device-leases && \
     chmod 0750 /image/etc/rustopnsmcp && \
-    chmod 0700 /image/var/lib/rustopnsmcp
+    chmod 0700 /image/var/lib/rustopnsmcp /image/var/lib/rustopnsmcp/device-leases
 
 # libgcc_s.so.1 is the one library the binary needs beyond glibc, and
 # base-nossl does not ship it. Stage it with its dpkg records (status.d) so
@@ -99,6 +99,7 @@ ENTRYPOINT ["/usr/local/bin/rustopnsmcp", \
     "--device-mapping", "/etc/rustopnsmcp/devices.json", \
     "--tokens-file", "/var/lib/rustopnsmcp/tokens.json", \
     "--state-file", "/var/lib/rustopnsmcp/changeset-state.json", \
+    "--device-lease-dir", "/var/lib/rustopnsmcp/device-leases", \
     "--inventory-readonly", \
     "--audit-format", "json", \
     "--audit-redact", "devices=hmac", \

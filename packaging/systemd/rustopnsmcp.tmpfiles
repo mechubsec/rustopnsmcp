@@ -1,2 +1,3 @@
 d /etc/rustopnsmcp 0750 root rustopnsmcp -
 d /var/lib/rustopnsmcp 0700 rustopnsmcp rustopnsmcp -
+d /var/lib/rustopnsmcp/device-leases 0700 rustopnsmcp rustopnsmcp -

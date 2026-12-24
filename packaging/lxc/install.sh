@@ -93,6 +93,7 @@ check_existing() { # <path> <kind: file|dir> <mode> <owner:group>
 }
 check_existing "$(dest /etc/rustopnsmcp)" dir 750 "$expect_etc_owner"
 check_existing "$(dest /var/lib/rustopnsmcp)" dir 700 "$expect_file_owner"
+check_existing "$(dest /var/lib/rustopnsmcp/device-leases)" dir 700 "$expect_file_owner"
 check_existing "$(dest /var/lib/rustopnsmcp/tokens.json)" file 600 "$expect_file_owner"
 check_existing "$(dest /var/lib/rustopnsmcp/changeset-state.json)" file 600 "$expect_file_owner"
 check_existing "$(dest /etc/rustopnsmcp/audit-hmac.key)" file 600 "$expect_file_owner"
@@ -109,8 +110,9 @@ if [[ -z "$test_root" ]]; then
     systemd-sysusers /usr/lib/sysusers.d/rustopnsmcp.conf
     systemd-tmpfiles --create /usr/lib/tmpfiles.d/rustopnsmcp.conf
 else
-    mkdir -p "$(dest /etc/rustopnsmcp)" "$(dest /var/lib/rustopnsmcp)"
-    chmod 0750 "$(dest /etc/rustopnsmcp)"; chmod 0700 "$(dest /var/lib/rustopnsmcp)"
+    mkdir -p "$(dest /etc/rustopnsmcp)" "$(dest /var/lib/rustopnsmcp/device-leases)"
+    chmod 0750 "$(dest /etc/rustopnsmcp)"
+    chmod 0700 "$(dest /var/lib/rustopnsmcp)" "$(dest /var/lib/rustopnsmcp/device-leases)"
 fi
 # Ownership is set by install at creation, never by a later chown: the state
 # directory is service-writable, so a path-based chown could be raced into

@@ -180,6 +180,7 @@ ExecStart=/usr/local/bin/rustopnsmcp \
     --device-mapping /etc/rustopnsmcp/devices.json \
     --tokens-file /var/lib/rustopnsmcp/tokens.json \
     --state-file /var/lib/rustopnsmcp/changeset-state.json \
+    --device-lease-dir /var/lib/rustopnsmcp/device-leases \
     --inventory-readonly \
     --transport streamable-http \
     --host 192.0.2.10 --port 30037 \

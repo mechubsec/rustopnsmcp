@@ -31,6 +31,7 @@ for needle in \
     '--device-mapping /etc/rustopnsmcp/devices.json' \
     '--tokens-file /var/lib/rustopnsmcp/tokens.json' \
     '--state-file /var/lib/rustopnsmcp/changeset-state.json' \
+    '--device-lease-dir /var/lib/rustopnsmcp/device-leases' \
     '--inventory-readonly' \
     '--host 127.0.0.1' \
     '--audit-format json' \
@@ -61,9 +62,10 @@ for needle in '--tls-cert' '--tls-key' '--allowed-host' '--allowed-origin' \
     grep -qF -- "$needle" <<<"$site" || fail "override example lacks: $needle"
 done
 
-# 4. tmpfiles needs no change for the rework; pin the two lines it relies on.
+# 4. Pin the tmpfiles lines the unit relies on.
 grep -qx 'd /etc/rustopnsmcp 0750 root rustopnsmcp -' "$tmpfiles" || fail "tmpfiles /etc line changed"
 grep -qx 'd /var/lib/rustopnsmcp 0700 rustopnsmcp rustopnsmcp -' "$tmpfiles" || fail "tmpfiles /var/lib line changed"
+grep -qx 'd /var/lib/rustopnsmcp/device-leases 0700 rustopnsmcp rustopnsmcp -' "$tmpfiles" || fail "tmpfiles device-leases line changed"
 
 # 5. systemd agrees the stock unit is well formed. The binary is not installed
 # where the unit names it, which is the one diagnostic mecmcp's R5 also drops.

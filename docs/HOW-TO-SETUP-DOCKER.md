@@ -146,7 +146,7 @@ docker run -d --name rustopnsmcp \
 Things that are different from a plain install:
 
 - **Arguments you pass replace the image's default `CMD`, not its
-  `ENTRYPOINT`.** The config paths, `--state-file`, `--inventory-readonly` and
+  `ENTRYPOINT`.** The config paths, `--state-file`, `--device-lease-dir`, `--inventory-readonly` and
   the audit flags are in the entrypoint and always apply. The default `CMD` is
   loopback-only (`--host 127.0.0.1`), which cannot be reached through a
   published port, so you restate `--transport`, `--host` and `--port`.
