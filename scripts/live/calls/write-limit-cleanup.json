@@ -1,0 +1,10 @@
+[
+ {"name":"fingerprint","tool":"get_opnsense_config_fingerprint","arguments":{"device":"opnsense-lab"},"expect":"ok","save":{"fp":"/fingerprint"}},
+ {"name":"delete both aliases","tool":"create_opnsense_change_set","arguments":{"device":"opnsense-lab","expected_fingerprint":"$fp","actions":[
+   {"operation":"delete","resource":"alias","uuid":"$first"},
+   {"operation":"delete","resource":"alias","uuid":"$second"}]},
+  "expect":"ok","save":{"cs":"/change_set_id","digest":"/plan_digest"}},
+ {"name":"apply delete","tool":"apply_opnsense_change_set","arguments":{"device":"opnsense-lab","change_set_id":"$cs","expected_digest":"$digest","expected_fingerprint":"$fp"},"expect":"ok","pointers":{"/state":"^applied$","/never_attempted":"^0$"}},
+ {"name":"aliases are gone","tool":"list_opnsense_aliases","arguments":{"device":"opnsense-lab","search_phrase":"live_limit_"},"expect":"ok","pointers":{"/total":"^0$"}},
+ {"name":"back at the baseline","tool":"get_opnsense_config_fingerprint","arguments":{"device":"opnsense-lab"},"expect":"ok","pointers":{"/fingerprint":"$baseline"}}
+]

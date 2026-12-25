@@ -1,0 +1,29 @@
+[
+ {"name":"fingerprint","tool":"get_opnsense_config_fingerprint","arguments":{"device":"opnsense-lab"},"expect":"ok","save":{"fp":"/fingerprint"}},
+ {"name":"second alias refused","tool":"create_opnsense_change_set","arguments":{"device":"opnsense-lab","expected_fingerprint":"$fp","actions":[
+   {"operation":"update","resource":"alias","uuid":"$second","body":{"content":"192.0.2.52"}}]},
+  "expect":"error","error_contains":"is outside this caller's write limit"},
+ {"name":"both in one set refused","tool":"create_opnsense_change_set","arguments":{"device":"opnsense-lab","expected_fingerprint":"$fp","actions":[
+   {"operation":"update","resource":"alias","uuid":"$first","body":{"content":"192.0.2.51"}},
+   {"operation":"update","resource":"alias","uuid":"$second","body":{"content":"192.0.2.52"}}]},
+  "expect":"error","error_contains":"is outside this caller's write limit"},
+ {"name":"rename refused","tool":"create_opnsense_change_set","arguments":{"device":"opnsense-lab","expected_fingerprint":"$fp","actions":[
+   {"operation":"update","resource":"alias","uuid":"$first","body":{"name":"live_limit_three"}}]},
+  "expect":"error","error_contains":"is outside this caller's write limit"},
+ {"name":"delete refused","tool":"create_opnsense_change_set","arguments":{"device":"opnsense-lab","expected_fingerprint":"$fp","actions":[
+   {"operation":"delete","resource":"alias","uuid":"$first"}]},
+  "expect":"error","error_contains":"is outside this caller's write limit"},
+ {"name":"create refused","tool":"create_opnsense_change_set","arguments":{"device":"opnsense-lab","expected_fingerprint":"$fp","actions":[
+   {"operation":"create","resource":"alias","body":{"name":"live_limit_three","type":"host","content":"192.0.2.43"}}]},
+  "expect":"error","error_contains":"is outside this caller's write limit"},
+ {"name":"refusals changed nothing","tool":"get_opnsense_config_fingerprint","arguments":{"device":"opnsense-lab"},"expect":"ok","pointers":{"/fingerprint":"$fp"}},
+ {"name":"first alias planned","tool":"create_opnsense_change_set","arguments":{"device":"opnsense-lab","expected_fingerprint":"$fp","actions":[
+   {"operation":"update","resource":"alias","uuid":"$first","body":{"content":"192.0.2.51"}}]},
+  "expect":"ok","save":{"cs":"/change_set_id","digest":"/plan_digest"}},
+ {"name":"first alias applied","tool":"apply_opnsense_change_set","arguments":{"device":"opnsense-lab","change_set_id":"$cs","expected_digest":"$digest","expected_fingerprint":"$fp"},"expect":"ok","pointers":{"/state":"^applied$","/never_attempted":"^0$"}},
+ {"name":"first alias changed","tool":"list_opnsense_aliases","arguments":{"device":"opnsense-lab","search_phrase":"live_limit_one"},"expect":"ok","pointers":{"/total":"^1$","/rows/0/content":"192\\.0\\.2\\.51"}},
+ {"name":"fingerprint after update","tool":"get_opnsense_config_fingerprint","arguments":{"device":"opnsense-lab"},"expect":"ok","save":{"fp":"/fingerprint"}},
+ {"name":"plan left for the narrowing","tool":"create_opnsense_change_set","arguments":{"device":"opnsense-lab","expected_fingerprint":"$fp","actions":[
+   {"operation":"update","resource":"alias","uuid":"$first","body":{"content":"192.0.2.61"}}]},
+  "expect":"ok","save":{"cs":"/change_set_id","digest":"/plan_digest"}}
+]

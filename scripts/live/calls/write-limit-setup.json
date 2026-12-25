@@ -1,0 +1,11 @@
+[
+ {"name":"starting point","tool":"get_opnsense_config_fingerprint","arguments":{"device":"opnsense-lab"},"expect":"ok","pointers":{"/fingerprint":"$baseline"},"save":{"fp":"/fingerprint"}},
+ {"name":"no leftover alias","tool":"list_opnsense_aliases","arguments":{"device":"opnsense-lab","search_phrase":"live_limit_"},"expect":"ok","pointers":{"/total":"^0$"}},
+ {"name":"create both aliases","tool":"create_opnsense_change_set","arguments":{"device":"opnsense-lab","expected_fingerprint":"$fp","actions":[
+   {"operation":"create","resource":"alias","body":{"name":"live_limit_one","type":"host","content":"192.0.2.41"}},
+   {"operation":"create","resource":"alias","body":{"name":"live_limit_two","type":"host","content":"192.0.2.42"}}]},
+  "expect":"ok","save":{"cs":"/change_set_id","digest":"/plan_digest"}},
+ {"name":"apply","tool":"apply_opnsense_change_set","arguments":{"device":"opnsense-lab","change_set_id":"$cs","expected_digest":"$digest","expected_fingerprint":"$fp"},"expect":"ok","pointers":{"/state":"^applied$","/never_attempted":"^0$"}},
+ {"name":"first alias is live","tool":"list_opnsense_aliases","arguments":{"device":"opnsense-lab","search_phrase":"live_limit_one"},"expect":"ok","pointers":{"/total":"^1$","/rows/0/name":"^live_limit_one$"},"save":{"first":"/rows/0/uuid"}},
+ {"name":"second alias is live","tool":"list_opnsense_aliases","arguments":{"device":"opnsense-lab","search_phrase":"live_limit_two"},"expect":"ok","pointers":{"/total":"^1$","/rows/0/name":"^live_limit_two$"},"save":{"second":"/rows/0/uuid"}}
+]

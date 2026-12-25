@@ -10,3 +10,4 @@ require_match() {
   [[ "${2-}" =~ $3 ]] || { echo "$1 is empty or has characters outside the allowed set; refusing" >&2; exit 2; }
 }
 tool_list_re='^[a-z_]+(,[a-z_]+)*$'
+write_entry_re='^[a-z]+( [a-z_-]+( [A-Za-z0-9_-]+)?)?$'

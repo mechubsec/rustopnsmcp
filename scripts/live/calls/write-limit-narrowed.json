@@ -1,0 +1,5 @@
+[
+ {"name":"apply refused, creator narrowed","tool":"apply_opnsense_change_set","arguments":{"device":"opnsense-lab","change_set_id":"$cs","expected_digest":"$digest","expected_fingerprint":"$fp"},"expect":"error","error_contains":"outside the write limit of the creator of this change set"},
+ {"name":"refusal left it unclaimed","tool":"get_opnsense_change_set_status","arguments":{"device":"opnsense-lab","change_set_id":"$cs"},"expect":"ok","pointers":{"/state":"^approved$"}},
+ {"name":"refusal changed nothing","tool":"get_opnsense_config_fingerprint","arguments":{"device":"opnsense-lab"},"expect":"ok","pointers":{"/fingerprint":"$fp"}}
+]

@@ -94,6 +94,11 @@ file|only-opns|scripts/live/calls/window-cancel.json|never|rustopnsmcp live-veri
 file|only-opns|scripts/live/calls/window-confirm.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/calls/window-lapsed.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/calls/window-open.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/write-limit-cancel.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/write-limit-cleanup.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/write-limit-limited.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/write-limit-narrowed.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
+file|only-opns|scripts/live/calls/write-limit-setup.json|never|rustopnsmcp live-verification tooling (P5, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/calls/direct.json|never|rustopnsmcp live-verification tooling (P6, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/calls/direct-after-check.json|never|rustopnsmcp live-verification tooling (P6, mecmcp#425); not a parity surface
 file|only-opns|scripts/live/calls/direct-flag-off.json|never|rustopnsmcp live-verification tooling (P6, mecmcp#425); not a parity surface
