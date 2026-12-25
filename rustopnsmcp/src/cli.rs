@@ -82,6 +82,12 @@ pub struct OpnsCli {
     #[arg(long = "feed-origin", value_name = "ORIGIN")]
     pub feed_origins: Vec<String>,
 
+    /// Limit the token to these writes: `<operation> [<kind> [<object>]]`,
+    /// e.g. "update alias blocklist". Repeatable. Only for `token add` and
+    /// `token set-scopes`; refused everywhere else.
+    #[arg(long = "write", value_name = "ENTRY", global = true)]
+    pub write: Vec<String>,
+
     /// Approver tooling switches shared across mecmcp servers.
     #[command(flatten)]
     pub web_approver: mecmcp_runtime::cli::WebApproverArgs,
@@ -383,5 +389,31 @@ mod tests {
             approval_digest_key_file,
             Some(PathBuf::from("/etc/rustopnsmcp/approval.key"))
         );
+    }
+    /// `global = true` is what carries `--write` into the shared `token`
+    /// subcommands, which this crate cannot add flags to.
+    #[test]
+    fn write_reaches_the_shared_token_subcommands() {
+        for action in ["add", "set-scopes"] {
+            let cli = OpnsCli::try_parse_from([
+                "rustopnsmcp",
+                "token",
+                action,
+                "--tokens-file",
+                "tokens.json",
+                "--name",
+                "alias-updater",
+                "--devices",
+                "*",
+                "--tools",
+                "*",
+                "--write",
+                "update alias blocklist",
+                "--write",
+                "delete rule",
+            ])
+            .expect("parses");
+            assert_eq!(cli.write, ["update alias blocklist", "delete rule"]);
+        }
     }
 }

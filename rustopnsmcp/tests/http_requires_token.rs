@@ -10,7 +10,7 @@ use rustopnsmcp_core::tools::TOOL_NAMES;
 use rustopnsmcp_core::write_limit::WriteLimit;
 use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -53,8 +53,17 @@ fn initialize_status(port: u16, bearer: Option<&str>) -> Option<String> {
     Some(String::from_utf8_lossy(&head[9..]).into_owned())
 }
 
-#[test]
-fn a_request_needs_a_token_when_a_tokens_file_is_given() {
+/// The real binary serving HTTP with one issued token.
+struct Running {
+    server: Server,
+    port: u16,
+    tokens: PathBuf,
+    secret: String,
+    _dir: tempfile::TempDir,
+}
+
+/// Start the server and wait until it listens and refuses an anonymous caller.
+fn start_with_one_token() -> Running {
     let dir = tempfile::tempdir().unwrap();
     let inventory = dir.path().join("devices.json");
     write_private(&inventory, r#"{"version":1,"devices":{}}"#);
@@ -84,7 +93,7 @@ fn a_request_needs_a_token_when_a_tokens_file_is_given() {
         .local_addr()
         .unwrap()
         .port();
-    let _server = Server(
+    let server = Server(
         Command::new(env!("CARGO_BIN_EXE_rustopnsmcp"))
             .arg("--device-mapping")
             .arg(&inventory)
@@ -111,6 +120,47 @@ fn a_request_needs_a_token_when_a_tokens_file_is_given() {
         std::thread::sleep(Duration::from_millis(50));
     };
     assert_eq!(anonymous, "401");
-    let authenticated = initialize_status(port, Some(secret.expose_secret()));
+    Running {
+        server,
+        port,
+        tokens,
+        secret: secret.expose_secret().to_owned(),
+        _dir: dir,
+    }
+}
+
+#[test]
+fn a_request_needs_a_token_when_a_tokens_file_is_given() {
+    let running = start_with_one_token();
+    let authenticated = initialize_status(running.port, Some(running.secret.as_str()));
     assert_eq!(authenticated.as_deref(), Some("200"));
+}
+
+#[test]
+fn a_revoked_token_is_refused_by_the_running_server() {
+    let running = start_with_one_token();
+    let bearer = running.secret.as_str();
+    assert_eq!(
+        initialize_status(running.port, Some(bearer)).as_deref(),
+        Some("200")
+    );
+
+    let revoked = Command::new(env!("CARGO_BIN_EXE_rustopnsmcp"))
+        .args(["token", "revoke", "--tokens-file"])
+        .arg(&running.tokens)
+        .args(["--name", "caller", "--server-pid"])
+        .arg(running.server.0.id().to_string())
+        .output()
+        .unwrap();
+    assert!(
+        revoked.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&revoked.stderr)
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while initialize_status(running.port, Some(bearer)).as_deref() != Some("401") {
+        assert!(Instant::now() < deadline, "revoked token still accepted");
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }

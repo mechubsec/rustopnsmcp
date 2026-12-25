@@ -76,6 +76,9 @@ async fn main() -> Result<()> {
         env!("CARGO_PKG_VERSION"),
     );
     let cli = parsed.cli;
+    // Before any subcommand, so a misplaced `--write` stops all work.
+    let write_limit = rustopnsmcp::startup::write_limit(cli.common.command.as_ref(), &cli.write)
+        .map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
 
     if let Some(Command::State { action }) = cli.common.command {
         let resolved = rustopnsmcp::state_cmd::run(action)
@@ -100,13 +103,30 @@ async fn main() -> Result<()> {
         }
         init_token_audit();
         let known_tools: Vec<&str> = rustopnsmcp_core::tools::TOOL_NAMES.to_vec();
-        return mecmcp_runtime::token_cmd::run_with_grant::<WriteLimit>(
+        // The shared table has no grant column, and the call consumes the action.
+        let listed = match &action {
+            TokenAction::List { tokens_file } => Some(tokens_file.clone()),
+            _ => None,
+        };
+        mecmcp_runtime::token_cmd::run_with_grant::<WriteLimit>(
             action,
             &[],
             &known_tools,
-            None,
+            write_limit,
         )
-        .map_err(|error| anyhow::anyhow!("{error}"));
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+        let Some(tokens_file) = listed else {
+            return Ok(());
+        };
+        let store_file = mecmcp_auth::TokenStoreFile::<WriteLimit>::load(&tokens_file)?;
+        let store = store_file.store();
+        if !store.is_empty() {
+            print!(
+                "\nWRITE LIMITS\n{}",
+                rustopnsmcp::startup::write_limit_lines(&store)
+            );
+        }
+        return Ok(());
     }
 
     mecmcp_runtime::cli_validate::validate_or_exit(&cli.common);

@@ -1,5 +1,48 @@
 //! Startup decisions that can be tested without running `main`.
 
+use mecmcp_auth::TokenStore;
+use mecmcp_runtime::cli::{Command, TokenAction};
+use rustopnsmcp_core::write_limit::WriteLimit;
+
+/// Parse `--write` for the command it was given with; `None` when it is absent.
+///
+/// # Errors
+///
+/// Returns a message naming the flag when it was given with anything but
+/// `token add` or `token set-scopes`, or naming the entry that does not parse.
+pub fn write_limit(
+    command: Option<&Command>,
+    entries: &[String],
+) -> Result<Option<WriteLimit>, String> {
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    if !matches!(
+        command,
+        Some(Command::Token {
+            action: TokenAction::Add { .. } | TokenAction::SetScopes { .. }
+        })
+    ) {
+        return Err("--write applies only to `token add` and `token set-scopes`".to_owned());
+    }
+    WriteLimit::parse(entries)
+        .map(Some)
+        .map_err(|why| format!("--write: {why}"))
+}
+
+/// One line per token for `token list`: its name and what it may write.
+#[must_use]
+pub fn write_limit_lines(store: &TokenStore<WriteLimit>) -> String {
+    store
+        .entries()
+        .iter()
+        .map(|entry| match &entry.grant {
+            Some(limit) => format!("{}: {limit}\n", entry.name),
+            None => format!("{}: no object limit\n", entry.name),
+        })
+        .collect()
+}
+
 /// Validate `--commit-confirm-default-mins` the way rustjunosmcp does: at
 /// least one minute, and convertible to seconds without overflow.
 ///
