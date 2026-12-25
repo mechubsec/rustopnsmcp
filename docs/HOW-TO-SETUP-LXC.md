@@ -131,7 +131,7 @@ runuser -u rustopnsmcp -- /usr/local/bin/rustopnsmcp token add \
 ```
 
 A token that only keeps one alias up to date can be limited to it with
-`--write` (releases after 1.0.1; see
+`--write` (1.1.0 and later; see
 [token write limits](OPERATIONS.md#token-write-limits)). Put your device's and
 alias's names in place of `fw-example` and `example_blocklist`. This token only
 plans; another token applies:
