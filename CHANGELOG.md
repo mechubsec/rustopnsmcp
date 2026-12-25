@@ -6,6 +6,11 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `server.json` and a release job that lists each release in the official MCP
+  Registry, plus the image label the registry checks for ownership.
+
 ## [1.0.0] - 2026-12-24
 
 The first release. It is verified live against OPNsense 26.7.5 and 26.7.11 only.

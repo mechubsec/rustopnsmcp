@@ -1,0 +1,68 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.mechubsec/rustopnsmcp",
+  "title": "rustopnsmcp",
+  "description": "OPNsense MCP server: scoped tools, audited change sets with two-person approval. Rust.",
+  "version": "1.0.0",
+  "websiteUrl": "https://mechub.org/projects/rustopnsmcp/",
+  "repository": {
+    "url": "https://github.com/mechubsec/rustopnsmcp",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/mechubsec/rustopnsmcp:1.0.0",
+      "runtimeHint": "docker",
+      "runtimeArguments": [
+        {
+          "type": "positional",
+          "value": "--rm",
+          "isRequired": true
+        },
+        {
+          "type": "positional",
+          "value": "-i",
+          "isRequired": true
+        },
+        {
+          "type": "named",
+          "name": "-v",
+          "value": "{config_dir}:/etc/rustopnsmcp:ro",
+          "isRequired": true,
+          "variables": {
+            "config_dir": {
+              "description": "Absolute host directory with devices.json and the API key and secret files it names (owned by UID 65532, mode 0600); paths in devices.json must be the in-container ones, e.g. /etc/rustopnsmcp/fw1.key",
+              "format": "filepath",
+              "isRequired": true
+            }
+          }
+        },
+        {
+          "type": "named",
+          "name": "-v",
+          "value": "{state_dir}:/var/lib/rustopnsmcp",
+          "isRequired": true,
+          "variables": {
+            "state_dir": {
+              "description": "Absolute host directory for persistent state (change sets, device leases, audit HMAC key); must be writable by UID 65532",
+              "format": "filepath",
+              "isRequired": true
+            }
+          }
+        }
+      ],
+      "packageArguments": [
+        {
+          "type": "named",
+          "name": "--transport",
+          "value": "stdio",
+          "isRequired": true
+        }
+      ],
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

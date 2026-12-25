@@ -56,3 +56,32 @@ jobs:
     secrets:
       dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
       dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
+
+  # The registry job re-verifies the pushed tag's signature, so it has no
+  # dispatch path: it and this version job run for a tag push only.
+  tag-version:
+    name: Resolve tag version
+    if: github.event_name == 'push'
+    needs: validate-version
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Strip leading v from the pushed tag
+        id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+  registry-publish:
+    name: Publish to MCP Registry
+    if: github.event_name == 'push'
+    needs: [release, tag-version]
+    permissions:
+      contents: read
+      # Logs in to the registry as this repository; no stored secret.
+      id-token: write
+    uses: mechubsec/mecmcp/.github/workflows/reusable-registry-publish.yml@9dd1d2a410599cedf24a2263bf6e609f3e91b7e7 # v0.40.0
+    with:
+      version: ${{ needs.tag-version.outputs.version }}
+      oci-image: ghcr.io/${{ github.repository }}:${{ needs.tag-version.outputs.version }}
