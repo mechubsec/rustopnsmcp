@@ -130,6 +130,19 @@ runuser -u rustopnsmcp -- /usr/local/bin/rustopnsmcp token add \
   --tools 'approve_opnsense_change_set,get_opnsense_change_set_status'
 ```
 
+A token that only keeps one alias up to date can be limited to it with
+`--write` (releases after 1.0.1; see
+[token write limits](OPERATIONS.md#token-write-limits)). Put your device's and
+alias's names in place of `fw-example` and `example_blocklist`:
+
+```sh
+runuser -u rustopnsmcp -- /usr/local/bin/rustopnsmcp token add \
+  --tokens-file /var/lib/rustopnsmcp/tokens.json \
+  --name alias-updater --devices fw-example \
+  --tools 'get_opnsense_config_fingerprint,create_opnsense_change_set,get_opnsense_change_set_status' \
+  --write 'update alias example_blocklist'
+```
+
 A single operator who wants no second principal runs the server with
 `--lab-mode` (see below): approval is waived at creation.
 

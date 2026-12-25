@@ -1527,7 +1527,8 @@ impl OpnsenseServer {
                        actions must target one resource kind: alias, rule (firewall filter), \
                        port_forward, outbound_nat, one_to_one_nat, npt, route, vlan, vip \
                        (never CARP) or dhcp_host (Dnsmasq). Refused unless the device's \
-                       write policy in devices.json allows every action. An update of any \
+                       write policy in devices.json allows every action. A token's write \
+                       limit, if it has one, must allow every action too. An update of any \
                        kind but alias and rule is completed with the resource's current \
                        fields, and a create whose label already exists is refused. \
                        expected_fingerprint must come from get_opnsense_config_fingerprint; \
@@ -1667,7 +1668,8 @@ impl OpnsenseServer {
         description = "Approves a change set for apply. expected_digest is required and must \
                        be the plan_digest you reviewed; the approval is refused if the plan \
                        differs. The approver must be a second, human principal: the creating \
-                       token can never approve its own change set. Under --lab-mode change \
+                       token can never approve its own change set. The approver's write limit, \
+                       if any, must allow every action. Under --lab-mode change \
                        sets are approved by a waiver at creation and there is nothing to \
                        approve. \
                        Output is redacted: values matching known secret patterns (API keys \
@@ -1758,7 +1760,9 @@ impl OpnsenseServer {
                        written, if the plan digest differs or the live configuration \
                        fingerprint has changed since the plan was built. Apply is also \
                        refused while any other change set on the device is applying or has \
-                       an open confirm window. A firewall filter-rule change set opens a \
+                       an open confirm window. Also refused if the creating token is gone, or \
+                       if its or the caller's write limit does not allow every action. A \
+                       firewall filter-rule change set opens a \
                        confirm window: omit confirm_timeout_mins for the server default, \
                        1-1440 for that many minutes, or 0 for none; the result is state \
                        applied_pending_confirm with operation_id (the change set id) and \

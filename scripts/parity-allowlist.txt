@@ -13,6 +13,7 @@ flag|only-opns|--trusted-proxy|never|shared mecmcp_transport::LimitsConfig::trus
 flag|only-junos|--max-inflight-requests-per-router|never|rustjunosmcp's legacy spelling of --max-inflight-requests-per-device
 flag|only-opns|--otel-endpoint|never|shared mecmcp_runtime::cli::Cli flag; wired to AuditConfig::otel here
 flag|only-opns|--otel-service-name|never|shared mecmcp_runtime::cli::Cli flag; wired to AuditConfig::otel here
+flag|only-opns|--write|never|limits a token's change-set writes by object; rustjunosmcp has no per-token write limit
 flag|only-junos|--skills-dir|never|serves the Junos skill library over MCP; there is no OPNsense skill library to serve
 flag|only-junos|--allow-password-auth-add|never|SSH password auth for add_device; OPNsense is reached only through its REST API with key and secret
 flag|only-junos|--allow-plane-owned-writes|never|Mist/Security Director plane ownership of Junos devices; OPNsense has no management plane in v1.0 scope

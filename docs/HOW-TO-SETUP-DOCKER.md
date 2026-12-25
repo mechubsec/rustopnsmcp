@@ -122,7 +122,25 @@ docker run --rm \
 
 `--devices` and `--tools` are both required. `'*'` is everything, which for
 tools means every read tool and none of the mutating ones (those must be named),
-so prefer the exact names the caller needs. Now start the server:
+so prefer the exact names the caller needs.
+
+A token that only keeps one alias up to date can be limited to it with `--write`
+(images after 1.0.1; see
+[token write limits](OPERATIONS.md#token-write-limits)). Put your device's and
+alias's names in place of `fw-1` and `example_blocklist`:
+
+```sh
+docker run --rm \
+  -v "$PWD/config:/etc/rustopnsmcp:ro" \
+  -v "$PWD/state:/var/lib/rustopnsmcp" \
+  "$image" token add \
+  --tokens-file /var/lib/rustopnsmcp/tokens.json \
+  --name alias-updater --devices fw-1 \
+  --tools 'get_opnsense_config_fingerprint,create_opnsense_change_set,get_opnsense_change_set_status' \
+  --write 'update alias example_blocklist'
+```
+
+Now start the server:
 
 ```sh
 docker run -d --name rustopnsmcp \

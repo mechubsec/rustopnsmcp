@@ -6,6 +6,24 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Token write limits: `--write "<operation> [<kind> [<object>]]"` on `token add`
+  and `token set-scopes` limits a token's change sets to operations, kinds and
+  single objects (a UUID, or an alias name). `token list` shows each limit. A
+  limited token cannot confirm a direct commit (audit reason
+  `token_write_limit`). See
+  [OPERATIONS.md](docs/OPERATIONS.md#token-write-limits).
+
+### Changed
+
+- On a server with a token store, a plan ends with the token that created it:
+  apply is refused once that token is revoked or expired. This applies to every
+  token, limited or not. **Plans pending across the upgrade must be made
+  again.**
+- Downgrade: 1.0.1 and older will not start with a token store that holds a
+  write limit. Revoke limited tokens before going back.
+
 ## [1.0.1] - 2026-12-24
 
 No change to the tools or to how the server behaves.
