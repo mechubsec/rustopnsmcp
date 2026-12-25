@@ -9,6 +9,7 @@ use rustopnsmcp::cli::OpnsCli;
 use rustopnsmcp::http_transport::build_http_router;
 use rustopnsmcp::server::OpnsenseServer;
 use rustopnsmcp_core::inventory::DeviceRegistry;
+use rustopnsmcp_core::write_limit::WriteLimit;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -99,8 +100,13 @@ async fn main() -> Result<()> {
         }
         init_token_audit();
         let known_tools: Vec<&str> = rustopnsmcp_core::tools::TOOL_NAMES.to_vec();
-        return mecmcp_runtime::token_cmd::run(action, &[], &known_tools)
-            .map_err(|error| anyhow::anyhow!("{error}"));
+        return mecmcp_runtime::token_cmd::run_with_grant::<WriteLimit>(
+            action,
+            &[],
+            &known_tools,
+            None,
+        )
+        .map_err(|error| anyhow::anyhow!("{error}"));
     }
 
     mecmcp_runtime::cli_validate::validate_or_exit(&cli.common);
@@ -251,7 +257,7 @@ fn load_listener_tls(args: &mecmcp_runtime::cli::Cli) -> Result<Option<Arc<rustl
 fn perform_sighup_reload(
     registry: &DeviceRegistry,
     server: Option<&OpnsenseServer>,
-    token_store: Option<&mecmcp_auth::TokenStoreFile<mecmcp_auth::NoGrant>>,
+    token_store: Option<&mecmcp_auth::TokenStoreFile<WriteLimit>>,
     audit_sink: Option<&AuditFileSink>,
 ) {
     let registry_reloaded = match registry.reload() {
@@ -307,7 +313,7 @@ fn perform_sighup_reload(
 fn install_sighup_reload(
     registry: Arc<DeviceRegistry>,
     server: Option<OpnsenseServer>,
-    token_store: Option<Arc<mecmcp_auth::TokenStoreFile<mecmcp_auth::NoGrant>>>,
+    token_store: Option<Arc<mecmcp_auth::TokenStoreFile<WriteLimit>>>,
     audit_sink: Option<Arc<AuditFileSink>>,
 ) -> std::io::Result<()> {
     mecmcp_runtime::signals::install_hup_handler(move || {

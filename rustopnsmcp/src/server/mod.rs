@@ -5,11 +5,12 @@ mod confirm;
 mod direct;
 mod lifecycle;
 mod respond;
+#[cfg(test)]
+mod write_limit_tests;
 
 pub use confirm::ConfirmOptions;
 pub(crate) use confirm::has_confirm_window;
 
-use mecmcp_auth::NoGrant;
 use mecmcp_changeset::{
     ChangeSetRecord, ChangeSetState, ChangesetCoordinator, PreviewRecord, change_set_digest,
     preview_digest,
@@ -29,12 +30,13 @@ use rmcp::{
     service::RequestContext,
     tool, tool_handler, tool_router,
 };
+use rustopnsmcp_core::write_limit::WriteLimit;
 use rustopnsmcp_core::{
     changeset::{
-        OpnsenseTransaction, Outcome, Preimage, ResourceKind, StagedMutation, State, actions_for,
-        apply_sequentially, canonicalize_mutations, check_single_resource_kind,
-        check_writable_fields, config_fingerprint, diff_against_preimage, mutations_of,
-        preimage_of, prepare_plan,
+        OpnsenseTransaction, Outcome, Preimage, ResourceKind, StagedAction, StagedMutation, State,
+        actions_for, actions_of, apply_sequentially, canonicalize_mutations,
+        check_single_resource_kind, check_writable_fields, config_fingerprint,
+        diff_against_preimage, mutations_of, preimage_of, prepare_plan,
     },
     client::OpnsenseClient,
     error::OpnsenseError,
@@ -256,12 +258,12 @@ impl OpnsenseServer {
     }
 
     /// Recover the caller from the request context.
-    fn caller(context: &RequestContext<RoleServer>) -> Option<mecmcp_auth::CallerCtx<NoGrant>> {
-        caller_from_extensions::<NoGrant>(&context.extensions).cloned()
+    fn caller(context: &RequestContext<RoleServer>) -> Option<mecmcp_auth::CallerCtx<WriteLimit>> {
+        caller_from_extensions::<WriteLimit>(&context.extensions).cloned()
     }
 
     /// The principal behind this call.
-    fn principal(caller: Option<&mecmcp_auth::CallerCtx<NoGrant>>) -> String {
+    fn principal(caller: Option<&mecmcp_auth::CallerCtx<WriteLimit>>) -> String {
         caller.map_or_else(|| "unknown".to_owned(), |ctx| ctx.token_name.clone())
     }
 
@@ -274,7 +276,7 @@ impl OpnsenseServer {
     /// gate; `Unknown` is the honest fact, and `approve_change_set` refuses it
     /// exactly like it refuses `Agent`.
     fn approver_actor_type(
-        caller: Option<&mecmcp_auth::CallerCtx<NoGrant>>,
+        caller: Option<&mecmcp_auth::CallerCtx<WriteLimit>>,
     ) -> mecmcp_audit::ActorType {
         match caller {
             Some(ctx) => match ctx.actor_type {
@@ -1592,6 +1594,11 @@ impl OpnsenseServer {
             Err(error) => return respond::respond_device("create_opnsense_change_set", Err(error)),
         };
 
+        if let Err(refusal) = check_own_limit(caller.as_ref(), &actions_for(&mutations, &preimage))
+        {
+            return tool_error(format!("change set refused: {refusal}"));
+        }
+
         let record = match self.plan_record(&owner, &args.device, &live, &mutations, &preimage) {
             Ok(record) => record,
             Err(result) => return *result,
@@ -1662,6 +1669,12 @@ impl OpnsenseServer {
             Ok(record) => record,
             Err(result) => return *result,
         };
+        let own_limit = actions_of(&record.actions)
+            .map_err(|error| format!("stored change set: {error}"))
+            .and_then(|actions| check_own_limit(caller.as_ref(), &actions));
+        if let Err(refusal) = own_limit {
+            return tool_error(format!("approval refused: {refusal}"));
+        }
 
         if record.actions.is_empty() {
             return tool_error("change set has nothing staged; there is nothing to approve");
@@ -1771,6 +1784,12 @@ impl OpnsenseServer {
             .and_then(|mutations| self.registry.check_writes(&args.device, &mutations));
         if let Err(error) = policy_check {
             return tool_error(format!("apply refused: {error}"));
+        }
+        let own_limit = actions_of(&record.actions)
+            .map_err(|error| format!("stored change set: {error}"))
+            .and_then(|actions| check_own_limit(caller.as_ref(), &actions));
+        if let Err(refusal) = own_limit {
+            return tool_error(format!("apply refused: {refusal}"));
         }
         let window_mins = match lifecycle::pre_apply_gate(
             &record,
@@ -2193,6 +2212,27 @@ impl OpnsenseServer {
     }
 }
 
+/// Refuse `actions` that the caller's own write limit does not cover.
+///
+/// A caller without a token, or a token without a limit, is not limited.
+///
+/// # Errors
+///
+/// Returns a message naming the first action outside the limit.
+fn check_own_limit(
+    caller: Option<&mecmcp_auth::CallerCtx<WriteLimit>>,
+    actions: &[StagedAction],
+) -> Result<(), String> {
+    let outside = caller
+        .and_then(|caller| caller.grant.as_ref())
+        .and_then(|limit| limit.first_outside(actions));
+    match outside {
+        // Not "token": the shared redactor masks whatever follows that word.
+        Some(action) => Err(format!("{action} is outside this caller's write limit")),
+        None => Ok(()),
+    }
+}
+
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for OpnsenseServer {
     fn get_info(&self) -> ServerConfig {
@@ -2222,7 +2262,7 @@ impl ServerHandler for OpnsenseServer {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
-        let caller = caller_from_extensions::<NoGrant>(&context.extensions);
+        let caller = caller_from_extensions::<WriteLimit>(&context.extensions);
         let tool = request.name.to_string();
         let mut audit = audit::open(caller, &tool, request.arguments.as_ref());
         let device = audit::device_hint(request.arguments.as_ref());
@@ -2240,7 +2280,14 @@ impl ServerHandler for OpnsenseServer {
             audit.deny("scope");
             return Ok(CallToolResponse::Complete(tool_error(error)));
         }
-        // Before the handler, so a refusal never reaches the device.
+        // Both gates run before the handler, so a refusal never reaches the device.
+        // A direct commit has no planned objects to check a limit against.
+        if confirmed_direct_commit && caller.is_some_and(|caller| caller.grant.is_some()) {
+            audit.deny("token_write_limit");
+            return Ok(CallToolResponse::Complete(tool_error(format!(
+                "{tool} refused: a caller with a write limit cannot direct-commit"
+            ))));
+        }
         if confirmed_direct_commit
             && let Err(refusal) = self.options.direct_commit.check(&mut audit)
         {
@@ -2258,7 +2305,7 @@ impl ServerHandler for OpnsenseServer {
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, rmcp::ErrorData> {
-        let caller = caller_from_extensions::<NoGrant>(&context.extensions);
+        let caller = caller_from_extensions::<WriteLimit>(&context.extensions);
         let all_tools = self.tool_router.list_all();
         let visible = filter_tools_for_scope(all_tools, caller, WRITE_TOOLS);
         Ok(ListToolsResult::with_all_items(visible))

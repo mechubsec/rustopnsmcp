@@ -5,7 +5,7 @@
 //! and passes it in.
 
 use crate::server::OpnsenseServer;
-use mecmcp_auth::{BearerSyntax, CallerCtx, NoGrant, TokenStoreFile};
+use mecmcp_auth::{BearerSyntax, CallerCtx, TokenStoreFile};
 use mecmcp_transport::{
     BearerAuthenticator, BearerBoundary, BearerResponseProfile, HostOriginPolicy,
     HttpTransportBuildError, HttpTransportConfig, InsecureBindAcknowledgement, LimitsConfig,
@@ -13,6 +13,7 @@ use mecmcp_transport::{
     ToolScopePreflight, TransportIdentity, build_streamable_http_router,
 };
 use rustopnsmcp_core::tools::WRITE_TOOLS;
+use rustopnsmcp_core::write_limit::WriteLimit;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -36,7 +37,7 @@ pub fn build_preflight() -> ToolScopePreflight {
 #[allow(clippy::too_many_arguments)]
 pub fn build_http_router(
     handler: OpnsenseServer,
-    token_store: Option<Arc<TokenStoreFile<NoGrant>>>,
+    token_store: Option<Arc<TokenStoreFile<WriteLimit>>>,
     allowed_hosts: Vec<String>,
     allowed_origins: Vec<String>,
     limits: LimitsConfig,

@@ -6,6 +6,7 @@ use super::*;
 use crate::server::confirm::tests::{DEVICE, DeviceState, OWNER, Rig, rename};
 use mecmcp_device::DeviceLock as _;
 use rustopnsmcp_core::endpoints;
+use rustopnsmcp_core::write_limit::WriteLimit;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -16,7 +17,7 @@ const NEWEST: &str = "config-1700000100.2.xml";
 const BACKUP_BODY: &str = "<opnsense><user><name>root</name><uid>0</uid>\
     <apikeys>test-key|hash</apikeys></user></opnsense>";
 
-fn serve_firmware(device: &DeviceState) {
+pub(crate) fn serve_firmware(device: &DeviceState) {
     device.can(endpoints::FIRMWARE_RUNNING, json!({"status": "ready"}));
     device.can(
         endpoints::FIRMWARE_STATUS,
@@ -305,8 +306,8 @@ async fn a_held_lease_refuses_a_direct_commit_and_it_runs_once_released() {
 }
 
 /// A caller for a token with the given tool scope, on every device.
-fn caller(tools: &[&str]) -> mecmcp_auth::CallerCtx<mecmcp_auth::NoGrant> {
-    let entry: mecmcp_auth::TokenEntry = serde_json::from_value(json!({
+fn caller(tools: &[&str]) -> mecmcp_auth::CallerCtx<WriteLimit> {
+    let entry: mecmcp_auth::TokenEntry<WriteLimit> = serde_json::from_value(json!({
         "name": "scoped",
         "digest": mecmcp_auth::TokenDigest::from_secret("secret").as_str(),
         "tools": tools,
