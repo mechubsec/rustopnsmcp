@@ -475,8 +475,7 @@ mod tests {
     }
 
     fn assert_plan_again(result: Result<(), String>) {
-        let error = result.unwrap_err();
-        assert!(error.contains("plan it again"), "{error}");
+        assert!(result.unwrap_err().contains("plan it again"));
     }
 
     #[test]
@@ -534,10 +533,8 @@ mod tests {
             std::time::SystemTime::now(),
         )
         .unwrap_err();
-        assert!(
-            error.contains("the creator of this change set") && error.contains("action 1"),
-            "{error}"
-        );
+        assert!(error.contains("the creator of this change set"));
+        assert!(error.contains("action 1"));
     }
 
     #[test]
