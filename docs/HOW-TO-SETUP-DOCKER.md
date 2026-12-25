@@ -127,7 +127,8 @@ so prefer the exact names the caller needs.
 A token that only keeps one alias up to date can be limited to it with `--write`
 (images after 1.0.1; see
 [token write limits](OPERATIONS.md#token-write-limits)). Put your device's and
-alias's names in place of `fw-1` and `example_blocklist`:
+alias's names in place of `fw-1` and `example_blocklist`. This token only plans;
+another token applies:
 
 ```sh
 docker run --rm \

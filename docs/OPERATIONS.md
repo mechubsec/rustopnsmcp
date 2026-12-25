@@ -113,9 +113,9 @@ rustopnsmcp token add --tokens-file /var/lib/rustopnsmcp/tokens.json \
 ```
 
 Run it as the service user ([setup](HOW-TO-SETUP-LXC.md#5-mint-the-first-token)).
-`--write` is repeatable, and every one goes after the subcommand: giving it both
-before and after is refused. It is accepted by `token add` and
-`token set-scopes` only; anywhere else it is refused. An entry is
+`--write` is repeatable; put every `--write` after the subcommand (giving it
+both before and after the subcommand is refused). It is accepted by `token add`
+and `token set-scopes` only; anywhere else it is refused. An entry is
 `<operation> [<kind> [<object>]]`:
 
 | Entry | Allows |
@@ -134,6 +134,16 @@ it is now called. A name must match exactly, and a token limited to a name
 cannot rename that alias. An empty list, a duplicate entry, a glob, an unknown
 word, a name for another kind and `create` with a UUID are refused when the
 token is written and when the store is loaded.
+
+**Restart on the new version before writing a limit.** The installer does not
+restart the service, and a server from 1.0.1 or older that is still running
+cannot read a store that holds a limit. `set-scopes --write ... --server-pid`
+still succeeds and `token list` shows the limit, but the old server's reload
+fails and it keeps the store it had: the token stays unlimited, a later
+`revoke` does not take effect (the revoked token still gets in), and a newly
+added token is refused. The only sign is `token store reload failed` in its
+log, and it will not start again on that store until it runs the new version.
+If this happened, restart on the new version.
 
 **Changing a limit.** `token set-scopes --name … --write …` replaces the whole
 list, and needs `--yes` even to narrow it. A limit cannot be removed from a
@@ -180,6 +190,10 @@ owner's pending slot on that device until it is cancelled or expires.
 - Reads, single fields and values: a limit cannot say "only add addresses".
 - An alias can be used by many rules. A token that may update one alias can
   change what those rules match.
+- A delete by name is only as strong as the token's other rename rights. With
+  `update alias` (any alias) and `delete alias trash`, a token can rename another
+  alias to `trash` and delete it, if no alias named `trash` is in the way. Pair a
+  delete-by-name with updates limited to names.
 - A limit applies on every device the token may use. An alias name means the
   alias of that name on each of them. For a different limit per device, issue
   one token per device.
@@ -505,7 +519,9 @@ so no fetch error is reported.
    Any failure stops it with nothing written.
 3. `systemctl restart rustopnsmcp`. The installer never starts or enables the
    service.
-4. Coming from 1.0.1 or older, [make pending plans again](#a-plan-ends-with-its-token).
+4. Coming from 1.0.1 or older, [make pending plans again](#a-plan-ends-with-its-token),
+   and write no [token limit](#token-write-limits) before the restart in step 3:
+   the old server would not enforce it.
 
 The installer never overwrites `tokens.json`, `changeset-state.json`,
 `devices.json`, `credentials.env` or `audit-hmac.key`. Before changing anything

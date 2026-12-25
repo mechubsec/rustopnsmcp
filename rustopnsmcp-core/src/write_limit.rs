@@ -234,7 +234,8 @@ impl Grant for WriteLimit {
         self.allow.iter().any(|entry| entry.operation == action)
     }
 
-    /// `subject` is `<kind>` or `<kind> <object>`.
+    /// `subject` is `<kind>` or `<kind> <object>`. It ignores the operation, so
+    /// it is not the authorization check; [`WriteLimit::first_outside`] is.
     fn allows_subject(&self, subject: &str) -> bool {
         let mut words = subject.split_whitespace();
         let Some(kind) = words.next().and_then(parse_word::<ResourceKind>) else {
@@ -269,7 +270,7 @@ mod tests {
     use crate::changeset::preimage::StagedMutation;
     use crate::changeset::record::StagedAction;
     use crate::policy::Operation;
-    use mecmcp_auth::Grant;
+    use mecmcp_auth::{Grant, TokenStoreFile};
     use serde_json::{Value, json};
 
     const A: &str = "6f1c0000-0000-4000-8000-00000000000a";
@@ -448,6 +449,32 @@ mod tests {
         ] {
             assert!(serde_json::from_value::<WriteLimit>(bad).is_err());
         }
+    }
+
+    #[test]
+    fn a_delete_entry_covers_that_rule_and_nothing_else() {
+        let limit = limit(&[&format!("delete rule {A}")]);
+        assert!(!outside(&limit, delete(Rule, A), None));
+        assert!(outside(&limit, delete(Rule, B), None));
+        assert!(outside(&limit, delete(Alias, A), None));
+    }
+
+    #[test]
+    fn a_1_0_1_token_store_loads_with_no_limit() {
+        // As 1.0.1 writes it: no `grant` key.
+        let stored = json!({"version": 1, "tokens": [{
+            "name": "alias-updater",
+            "digest": "sha256:n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg",
+            "devices": ["fw-example"],
+            "tools": ["get_device_list"],
+            "created_at": "2026-01-01T00:00:00.000000000+00:00"
+        }]});
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), stored.to_string()).unwrap();
+        let loaded = TokenStoreFile::<WriteLimit>::load(file.path()).unwrap();
+        let store = loaded.store();
+        assert_eq!(store.entries().len(), 1);
+        assert!(store.entries()[0].grant.is_none());
     }
 
     #[test]

@@ -21,6 +21,9 @@ follows [Semantic Versioning](https://semver.org/).
   apply is refused once that token is revoked or expired. This applies to every
   token, limited or not. **Plans pending across the upgrade must be made
   again.**
+- Upgrading: restart the server on the new version before writing a token write
+  limit. A 1.0.1 server still running cannot read the store: it keeps the old,
+  unlimited one, and later revocations do not take effect.
 - Downgrade: 1.0.1 and older will not start with a token store that holds a
   write limit. Revoke limited tokens before going back.
 

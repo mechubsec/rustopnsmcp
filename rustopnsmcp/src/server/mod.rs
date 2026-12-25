@@ -1760,8 +1760,9 @@ impl OpnsenseServer {
                        written, if the plan digest differs or the live configuration \
                        fingerprint has changed since the plan was built. Apply is also \
                        refused while any other change set on the device is applying or has \
-                       an open confirm window. Also refused if the creating token is gone, or \
-                       if its or the caller's write limit does not allow every action. A \
+                       an open confirm window. On a server with a token store, also refused if \
+                       the creating token is gone or expired, or if its or the caller's write \
+                       limit does not allow every action. A \
                        firewall filter-rule change set opens a \
                        confirm window: omit confirm_timeout_mins for the server default, \
                        1-1440 for that many minutes, or 0 for none; the result is state \
