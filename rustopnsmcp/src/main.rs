@@ -77,6 +77,8 @@ async fn main() -> Result<()> {
     );
     let cli = parsed.cli;
     // Before any subcommand, so a misplaced `--write` stops all work.
+    rustopnsmcp::startup::check_write_count(std::env::args_os(), cli.write.len())
+        .map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
     let write_limit = rustopnsmcp::startup::write_limit(cli.common.command.as_ref(), &cli.write)
         .map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
 

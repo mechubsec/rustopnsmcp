@@ -4,6 +4,31 @@ use mecmcp_auth::TokenStore;
 use mecmcp_runtime::cli::{Command, TokenAction};
 use rustopnsmcp_core::write_limit::WriteLimit;
 
+/// Refuse when clap delivered fewer `--write` values than the process was given.
+///
+/// `args` are the raw process arguments, only counted: a global flag given at
+/// two command levels keeps one level's values and silently drops the rest.
+///
+/// # Errors
+///
+/// Returns a message naming the flag when the two counts differ.
+pub fn check_write_count(
+    args: impl IntoIterator<Item = std::ffi::OsString>,
+    delivered: usize,
+) -> Result<(), String> {
+    let given = args
+        .into_iter()
+        .filter(|arg| arg == "--write" || arg.as_encoded_bytes().starts_with(b"--write="))
+        .count();
+    if given == delivered {
+        return Ok(());
+    }
+    Err(format!(
+        "--write was given {given} times but {delivered} arrived; \
+         give every --write after the subcommand"
+    ))
+}
+
 /// Parse `--write` for the command it was given with; `None` when it is absent.
 ///
 /// # Errors
@@ -445,5 +470,12 @@ mod tests {
         .unwrap_err();
         assert!(message.contains("audit-hmac.key"), "{message}");
         assert!(message.contains("install.sh"), "{message}");
+    }
+
+    #[test]
+    fn both_spellings_count_and_a_dropped_value_is_refused() {
+        let args = ["x", "--write", "a", "--write=b", "--writer"].map(Into::into);
+        assert!(check_write_count(args.clone(), 2).is_ok());
+        assert!(check_write_count(args, 1).is_err());
     }
 }

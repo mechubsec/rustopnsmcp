@@ -202,6 +202,89 @@ fn write_is_refused_elsewhere() {
         assert!(refused.stdout.is_empty(), "{command:?}");
         assert_eq!(std::fs::read(&file).unwrap(), before, "{command:?}");
     }
+
+    let mut args = LIMITED.to_vec();
+    args.extend_from_slice(commands[0]);
+    let refused = run(&args);
+    assert!(!refused.status.success());
+    assert!(stderr(&refused).contains("--write"), "{}", stderr(&refused));
+    assert!(refused.stdout.is_empty());
+}
+
+/// Clap keeps only the deeper level's values of a global flag, so a split
+/// `--write` must be refused rather than lose entries.
+#[test]
+fn write_at_two_levels_adds_nothing() {
+    let (_dir, file) = tokens_file();
+    let tail = [
+        "add",
+        "--tokens-file",
+        file.to_str().unwrap(),
+        "--name",
+        "alias-updater",
+        "--devices",
+        "*",
+        "--tools",
+        "*",
+        "--write",
+        "delete rule",
+    ];
+    for head in [
+        ["--write", "bogus", "token"],
+        ["token", "--write", "update alias a"],
+    ] {
+        let mut args = head.to_vec();
+        args.extend_from_slice(&tail);
+        let refused = run(&args);
+        assert!(!refused.status.success(), "{head:?}");
+        assert!(
+            stderr(&refused).contains("after the subcommand"),
+            "{head:?}: {}",
+            stderr(&refused)
+        );
+        assert!(refused.stdout.is_empty(), "{head:?}");
+        assert!(!file.exists(), "{head:?}");
+    }
+}
+
+#[test]
+fn write_at_two_levels_changes_no_limit() {
+    let (_dir, file) = tokens_file();
+    succeeded(add(&file, "alias-updater", &LIMITED));
+    let before = std::fs::read(&file).unwrap();
+    let refused = run(&[
+        "--write=update alias a",
+        "token",
+        "set-scopes",
+        "--tokens-file",
+        file.to_str().unwrap(),
+        "--name",
+        "alias-updater",
+        "--write",
+        "delete rule",
+        "--yes",
+    ]);
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("after the subcommand"),
+        "{}",
+        stderr(&refused)
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+}
+
+#[test]
+fn the_equals_spelling_works_after_the_subcommand() {
+    let (_dir, file) = tokens_file();
+    succeeded(add(
+        &file,
+        "alias-updater",
+        &["--write=update alias blocklist", "--write", "delete rule"],
+    ));
+    assert_eq!(
+        grant(&file),
+        allow(&["update alias blocklist", "delete rule"])
+    );
 }
 
 #[test]
