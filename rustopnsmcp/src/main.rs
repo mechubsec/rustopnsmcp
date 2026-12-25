@@ -186,7 +186,15 @@ async fn main() -> Result<()> {
         .map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
     let device_leases = rustopnsmcp::startup::device_leases(&cli.device_lease_dir)
         .map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
+    // HTTP only: stdio has no tokens, and must start when the file is missing.
+    let token_store = match (&cli.common.transport, cli.common.tokens_file.as_deref()) {
+        (mecmcp_runtime::cli::Transport::StreamableHttp, Some(path)) => Some(Arc::new(
+            mecmcp_auth::TokenStoreFile::<WriteLimit>::load(path)?,
+        )),
+        _ => None,
+    };
     let options = rustopnsmcp::server::ServerOptions {
+        token_store: token_store.clone(),
         device_leases: Some(device_leases),
         feed_origins,
         web_enabled_approver: cli.web_approver.web_enabled_approver,
@@ -207,7 +215,7 @@ async fn main() -> Result<()> {
             serve_stdio(server).await
         }
         mecmcp_runtime::cli::Transport::StreamableHttp => {
-            serve_http(server, &cli, registry, audit_sink).await
+            serve_http(server, &cli, registry, token_store, audit_sink).await
         }
     };
 
@@ -339,14 +347,9 @@ async fn serve_http(
     handler: OpnsenseServer,
     cli: &OpnsCli,
     registry: Arc<DeviceRegistry>,
+    token_store: Option<Arc<mecmcp_auth::TokenStoreFile<WriteLimit>>>,
     audit_sink: Option<Arc<AuditFileSink>>,
 ) -> Result<()> {
-    let token_store = if let Some(ref path) = cli.common.tokens_file {
-        Some(Arc::new(mecmcp_auth::TokenStoreFile::load(path)?))
-    } else {
-        None
-    };
-
     install_sighup_reload(
         registry,
         Some(handler.clone()),

@@ -20,7 +20,8 @@ const CREATE: &str = "create_opnsense_change_set";
 const APPROVE: &str = "approve_opnsense_change_set";
 const APPLY: &str = "apply_opnsense_change_set";
 const CANCEL: &str = "cancel_opnsense_change_set";
-const WRITER: &[&str] = &[CREATE, APPLY, CANCEL];
+const CONFIRM: &str = "confirm_opnsense_change_set";
+const WRITER: &[&str] = &[CREATE, APPLY, CANCEL, CONFIRM];
 const DIRECT: &[&str] = &[
     "upgrade_opnsense_firmware",
     "revert_opnsense_config_backup",
@@ -29,10 +30,7 @@ const DIRECT: &[&str] = &[
 
 /// The rig's server behind the real HTTP router, with its own token store.
 pub(crate) struct HttpRig {
-    // Not read yet: a test that changes a limit mid-run edits the file and reloads.
-    #[allow(dead_code)]
     pub(crate) tokens_file: PathBuf,
-    #[allow(dead_code)]
     pub(crate) store: Arc<TokenStoreFile<WriteLimit>>,
     address: SocketAddr,
     secrets: HashMap<String, String>,
@@ -79,8 +77,10 @@ impl HttpRig {
             secrets.insert((*name).to_owned(), secret.expose_secret().to_owned());
         }
         let store = Arc::new(TokenStoreFile::<WriteLimit>::load(&tokens_file).unwrap());
+        let mut server = rig.server.clone();
+        server.options.token_store = Some(Arc::clone(&store));
         let plan = crate::http_transport::build_http_router(
-            rig.server.clone(),
+            server,
             Some(Arc::clone(&store)),
             vec![],
             vec![],
@@ -442,4 +442,155 @@ async fn a_lapsed_window_of_a_limited_token_reverts() {
         rig.device.description_of(&mine).as_deref(),
         Some("original")
     );
+}
+
+const KNOWN: KnownNames<'static> = KnownNames {
+    devices: None,
+    tools: TOOL_NAMES,
+};
+
+/// `limited` plans an update of its own rule under `limit` = that rule, and
+/// `free` is there to apply it.
+async fn planned_by_limited() -> (Rig, HttpRig, Value) {
+    let (rig, mine, _, entry) = two_rules().await;
+    let http = HttpRig::start(
+        &rig,
+        &[("limited", WRITER, Some(&[&entry])), ("free", WRITER, None)],
+    )
+    .await;
+    let (is_error, created, text) = http
+        .call("limited", CREATE, create_args(&rig, &[&mine]).await)
+        .await;
+    assert!(!is_error, "{text}");
+    rig.device.seen.lock().unwrap().clear();
+    (rig, http, created)
+}
+
+/// Replace `limited`'s limit on disk with one that no longer covers the plan.
+fn narrow(http: &HttpRig) {
+    let limit = WriteLimit::parse(&["delete rule".to_owned()]).unwrap();
+    TokenStoreFile::<WriteLimit>::set_scopes(
+        &http.tokens_file,
+        "limited",
+        None,
+        None,
+        Some(limit),
+        &KNOWN,
+    )
+    .unwrap();
+}
+
+fn revoke_limited(http: &HttpRig) {
+    assert!(TokenStoreFile::<WriteLimit>::revoke(&http.tokens_file, "limited", &KNOWN).unwrap());
+}
+
+/// `free` applies; the refusal reaches it whole, and nothing happened.
+async fn assert_apply_refused(rig: &Rig, http: &HttpRig, created: &Value, message: &str) {
+    let (is_error, _, text) = http.call("free", APPLY, apply_args(created, 0)).await;
+    assert!(is_error, "{text}");
+    assert!(
+        text.contains(message) && !text.contains("[REDACTED]"),
+        "{text}"
+    );
+    assert!(rig.device.seen.lock().unwrap().is_empty());
+    let id = created["change_set_id"].as_str().unwrap();
+    assert_eq!(
+        rig.state_of(id).await,
+        mecmcp_changeset::ChangeSetState::Approved
+    );
+}
+
+async fn assert_apply_works(http: &HttpRig, created: &Value) {
+    let (is_error, applied, text) = http.call("free", APPLY, apply_args(created, 0)).await;
+    assert!(!is_error, "{text}");
+    assert_eq!(applied["state"], "applied", "{text}");
+}
+
+const GONE: &str = "apply refused: the creator of this change set is gone, expired or was not \
+                    recorded; plan it again";
+const NARROWED: &str = "is outside the write limit of the creator of this change set";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn apply_works_while_the_creator_covers_the_plan() {
+    let (_rig, http, created) = planned_by_limited().await;
+    assert_apply_works(&http, &created).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn apply_is_refused_after_the_creator_is_narrowed() {
+    let (rig, http, created) = planned_by_limited().await;
+    narrow(&http);
+    http.store.reload().unwrap();
+    assert_apply_refused(&rig, &http, &created, NARROWED).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn apply_is_refused_after_the_creator_is_revoked() {
+    let (rig, http, created) = planned_by_limited().await;
+    revoke_limited(&http);
+    http.store.reload().unwrap();
+    assert_apply_refused(&rig, &http, &created, GONE).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn apply_is_refused_after_revoke_and_add_under_the_same_name() {
+    let (rig, http, created) = planned_by_limited().await;
+    revoke_limited(&http);
+    TokenStoreFile::<WriteLimit>::add_with_options(
+        &http.tokens_file,
+        "limited",
+        ScopeSet::Wildcard,
+        ScopeSet::Wildcard,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        &KNOWN,
+    )
+    .unwrap();
+    http.store.reload().unwrap();
+    assert_apply_refused(&rig, &http, &created, GONE).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn apply_works_after_the_creator_is_rotated() {
+    let (_rig, http, created) = planned_by_limited().await;
+    TokenStoreFile::<WriteLimit>::rotate(&http.tokens_file, "limited", &KNOWN).unwrap();
+    http.store.reload().unwrap();
+    assert_apply_works(&http, &created).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_reload_keeps_the_previous_limits() {
+    let (rig, http, created) = planned_by_limited().await;
+    narrow(&http);
+    http.store.reload().unwrap();
+    write_private(
+        &http.tokens_file,
+        r#"{"version":1,"tokens":[{"name":"bad"}]}"#,
+    );
+    assert!(http.store.reload().is_err());
+    assert_apply_refused(&rig, &http, &created, NARROWED).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_limited_token_can_confirm_its_own_open_window() {
+    let (rig, http, mine, created) = renamed_in_a_window(5).await;
+    let (is_error, _, text) = http
+        .call(
+            "limited",
+            CONFIRM,
+            json!({"device": DEVICE, "operation_id": created["change_set_id"]}),
+        )
+        .await;
+    assert!(!is_error, "{text}");
+    let id = created["change_set_id"].as_str().unwrap();
+    assert_eq!(
+        rig.state_of(id).await,
+        mecmcp_changeset::ChangeSetState::Applied
+    );
+    assert_eq!(rig.device.description_of(&mine).as_deref(), Some("changed"));
 }

@@ -95,6 +95,9 @@ pub struct ServerOptions {
     /// `--device-lease-dir`. `None` takes no cross-process lease; `main`
     /// always sets it, so only embedders and tests leave it out.
     pub device_leases: Option<Arc<mecmcp_device::FlockDeviceLock>>,
+    /// The live token store: apply reads the creating token from it. `None`
+    /// (stdio, or HTTP without tokens) skips that check.
+    pub token_store: Option<Arc<mecmcp_auth::TokenStoreFile<WriteLimit>>>,
 }
 
 impl Default for ServerOptions {
@@ -106,6 +109,7 @@ impl Default for ServerOptions {
             feed_origins: rustopnsmcp_core::changeset::FeedOrigins::default(),
             confirm: ConfirmOptions::default(),
             device_leases: None,
+            token_store: None,
         }
     }
 }
@@ -385,6 +389,7 @@ impl OpnsenseServer {
         fingerprint: &str,
         mutations: &[StagedMutation],
         preimage: &Preimage,
+        caller: Option<&mecmcp_auth::CallerCtx<WriteLimit>>,
     ) -> Result<ChangeSetRecord, Box<CallToolResult>> {
         let actions = actions_for(mutations, preimage)
             .iter()
@@ -409,7 +414,16 @@ impl OpnsenseServer {
             expires_at_unix: unix_seconds_now()
                 .saturating_add(self.coordinator.approval_ttl().as_secs()),
             operation_id: None,
-            policy_signature: String::new(),
+            // This server's use of the field: which issued token made the plan.
+            policy_signature: self
+                .options
+                .token_store
+                .as_ref()
+                .zip(caller)
+                .and_then(|(file, caller)| {
+                    lifecycle::creator_mark(&file.store(), &caller.token_name)
+                })
+                .unwrap_or_default(),
             targets: Vec::new(),
             preview: Some(PreviewRecord {
                 digest: preview_digest(&artifact),
@@ -1599,7 +1613,14 @@ impl OpnsenseServer {
             return tool_error(format!("change set refused: {refusal}"));
         }
 
-        let record = match self.plan_record(&owner, &args.device, &live, &mutations, &preimage) {
+        let record = match self.plan_record(
+            &owner,
+            &args.device,
+            &live,
+            &mutations,
+            &preimage,
+            caller.as_ref(),
+        ) {
             Ok(record) => record,
             Err(result) => return *result,
         };
@@ -1669,10 +1690,7 @@ impl OpnsenseServer {
             Ok(record) => record,
             Err(result) => return *result,
         };
-        let own_limit = actions_of(&record.actions)
-            .map_err(|error| format!("stored change set: {error}"))
-            .and_then(|actions| check_own_limit(caller.as_ref(), &actions));
-        if let Err(refusal) = own_limit {
+        if let Err(refusal) = check_stored_plan(caller.as_ref(), &record) {
             return tool_error(format!("approval refused: {refusal}"));
         }
 
@@ -1785,10 +1803,19 @@ impl OpnsenseServer {
         if let Err(error) = policy_check {
             return tool_error(format!("apply refused: {error}"));
         }
-        let own_limit = actions_of(&record.actions)
-            .map_err(|error| format!("stored change set: {error}"))
-            .and_then(|actions| check_own_limit(caller.as_ref(), &actions));
-        if let Err(refusal) = own_limit {
+        let actions = match check_stored_plan(caller.as_ref(), &record) {
+            Ok(actions) => actions,
+            Err(refusal) => return tool_error(format!("apply refused: {refusal}")),
+        };
+        // The creator's limit as it is now: a reload is seen at once.
+        if let Some(file) = &self.options.token_store
+            && let Err(refusal) = lifecycle::check_creator(
+                &file.store(),
+                &record,
+                &actions,
+                std::time::SystemTime::now(),
+            )
+        {
             return tool_error(format!("apply refused: {refusal}"));
         }
         let window_mins = match lifecycle::pre_apply_gate(
@@ -2231,6 +2258,22 @@ fn check_own_limit(
         Some(action) => Err(format!("{action} is outside this caller's write limit")),
         None => Ok(()),
     }
+}
+
+/// Decode a stored plan and refuse it if the caller's own write limit does
+/// not cover it.
+///
+/// # Errors
+///
+/// Returns why the plan cannot be read, or the first action outside the limit.
+fn check_stored_plan(
+    caller: Option<&mecmcp_auth::CallerCtx<WriteLimit>>,
+    record: &ChangeSetRecord,
+) -> Result<Vec<StagedAction>, String> {
+    let actions =
+        actions_of(&record.actions).map_err(|error| format!("stored change set: {error}"))?;
+    check_own_limit(caller, &actions)?;
+    Ok(actions)
 }
 
 #[tool_handler(router = self.tool_router)]

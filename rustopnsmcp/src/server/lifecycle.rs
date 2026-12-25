@@ -2,8 +2,10 @@
 //! a device or an MCP session.
 
 use super::confirm::{ConfirmOptions, Window, resolve_window};
+use mecmcp_auth::{TokenEntry, TokenStore};
 use mecmcp_changeset::{ChangeSetOutput, ChangeSetRecord, ChangeSetState, ChangesetCoordinator};
-use rustopnsmcp_core::changeset::{StagedMutation, State, mutations_of};
+use rustopnsmcp_core::changeset::{StagedAction, StagedMutation, State, mutations_of};
+use rustopnsmcp_core::write_limit::WriteLimit;
 
 /// Seconds since the Unix epoch; 0 for a clock before it, which makes every
 /// deadline look passed (the safe direction for a gate).
@@ -55,6 +57,54 @@ pub(crate) async fn ensure_no_pending(
             "change set {} on '{device}' is still {}; apply or cancel it before creating another",
             record.id,
             record.state.as_str()
+        )),
+        None => Ok(()),
+    }
+}
+
+/// What a plan records to say which issued token made it: the token's creation
+/// time, which `rotate` and `set-scopes` keep and a new token under the same
+/// name does not share.
+pub(crate) fn creator_mark(store: &TokenStore<WriteLimit>, name: &str) -> Option<String> {
+    let entry = store.entries().iter().find(|entry| entry.name == name)?;
+    Some(mark_of(entry))
+}
+
+fn mark_of(entry: &TokenEntry<WriteLimit>) -> String {
+    format!("token-created:{}", entry.created_at.to_rfc3339())
+}
+
+/// Refuse to apply a plan whose creating token is gone, or whose write limit
+/// no longer covers it.
+///
+/// # Errors
+///
+/// Returns the refusal, naming the first action outside the limit.
+pub(crate) fn check_creator(
+    store: &TokenStore<WriteLimit>,
+    record: &ChangeSetRecord,
+    actions: &[StagedAction],
+    now: std::time::SystemTime,
+) -> Result<(), String> {
+    let creator = store.entries().iter().find(|entry| {
+        entry.name == record.owner
+            && !entry.is_expired_at(now.into())
+            && mark_of(entry) == record.policy_signature
+    });
+    let Some(creator) = creator else {
+        return Err(
+            "the creator of this change set is gone, expired or was not recorded; plan it again"
+                .to_owned(),
+        );
+    };
+    let outside = creator
+        .grant
+        .as_ref()
+        .and_then(|limit| limit.first_outside(actions));
+    match outside {
+        // Not "token": the shared redactor masks whatever follows that word.
+        Some(action) => Err(format!(
+            "{action} is outside the write limit of the creator of this change set"
         )),
         None => Ok(()),
     }
@@ -393,6 +443,128 @@ mod tests {
             task_id: None,
             apply_without_handle: false,
         }
+    }
+
+    /// A store holding `alice`, with `extra` merged into the entry.
+    fn store_with(extra: serde_json::Value) -> TokenStore<WriteLimit> {
+        let mut entry = serde_json::json!({
+            "name": "alice",
+            "digest": "sha256:n4bQgYhMfWWaL-qgxVrQFaO_TxsrC4Is0V1sFbDwCgg",
+        });
+        let fields = entry.as_object_mut().unwrap();
+        fields.extend(extra.as_object().unwrap().clone());
+        TokenStore::try_new(vec![serde_json::from_value(entry).unwrap()]).unwrap()
+    }
+
+    const CREATED: &str = "2026-01-01T00:00:00Z";
+
+    /// An alias create of `test_alias`, marked as made by `alice` in `store`.
+    fn planned_by_alice(store: &TokenStore<WriteLimit>) -> ChangeSetRecord {
+        let mut planned = record("alice", "fw-1", ResourceKind::Alias);
+        planned.policy_signature = creator_mark(store, "alice").unwrap_or_default();
+        planned
+    }
+
+    fn creator_check(
+        store: &TokenStore<WriteLimit>,
+        planned: &ChangeSetRecord,
+        now: std::time::SystemTime,
+    ) -> Result<(), String> {
+        let actions = rustopnsmcp_core::changeset::actions_of(&planned.actions).unwrap();
+        check_creator(store, planned, &actions, now)
+    }
+
+    fn assert_plan_again(result: Result<(), String>) {
+        let error = result.unwrap_err();
+        assert!(error.contains("plan it again"), "{error}");
+    }
+
+    #[test]
+    fn no_mark_is_refused() {
+        let store = store_with(serde_json::json!({"created_at": CREATED}));
+        let unmarked = record("alice", "fw-1", ResourceKind::Alias);
+        assert_plan_again(creator_check(
+            &store,
+            &unmarked,
+            std::time::SystemTime::now(),
+        ));
+    }
+
+    #[test]
+    fn a_missing_creator_is_refused() {
+        let store = store_with(serde_json::json!({"created_at": CREATED}));
+        let planned = planned_by_alice(&store);
+        let empty = TokenStore::try_new(Vec::new()).unwrap();
+        assert_plan_again(creator_check(
+            &empty,
+            &planned,
+            std::time::SystemTime::now(),
+        ));
+    }
+
+    #[test]
+    fn an_expired_creator_is_refused() {
+        let expires = 2_000_000_000_u64;
+        let store = store_with(serde_json::json!({
+            "created_at": CREATED, "expires_at_unix": expires}));
+        let planned = planned_by_alice(&store);
+        let at = |seconds| std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+        assert_eq!(creator_check(&store, &planned, at(expires - 1)), Ok(()));
+        assert_plan_again(creator_check(&store, &planned, at(expires)));
+    }
+
+    #[test]
+    fn a_new_token_with_the_same_name_is_refused() {
+        let planned = planned_by_alice(&store_with(serde_json::json!({"created_at": CREATED})));
+        let newer = store_with(serde_json::json!({"created_at": "2026-01-01T00:00:00.000001Z"}));
+        assert_plan_again(creator_check(
+            &newer,
+            &planned,
+            std::time::SystemTime::now(),
+        ));
+    }
+
+    #[test]
+    fn a_narrowed_creator_is_refused() {
+        let store = store_with(serde_json::json!({
+            "created_at": CREATED, "grant": {"allow": ["create alias other_alias"]}}));
+        let error = creator_check(
+            &store,
+            &planned_by_alice(&store),
+            std::time::SystemTime::now(),
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("the creator of this change set") && error.contains("action 1"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_unlimited_or_covering_creator_passes() {
+        for extra in [
+            serde_json::json!({"created_at": CREATED}),
+            serde_json::json!({
+                "created_at": CREATED, "grant": {"allow": ["create alias test_alias"]}}),
+        ] {
+            let store = store_with(extra);
+            let planned = planned_by_alice(&store);
+            let now = std::time::SystemTime::now();
+            assert_eq!(creator_check(&store, &planned, now), Ok(()));
+        }
+    }
+
+    #[test]
+    fn created_at_unix_and_rfc3339_give_the_same_mark() {
+        let unix = store_with(serde_json::json!({"created_at_unix": 1_700_000_000}));
+        let text = store_with(serde_json::json!({"created_at": "2023-11-14T22:13:20Z"}));
+        let mark = creator_mark(&unix, "alice").unwrap();
+        assert!(
+            mark.starts_with("token-created:2023-11-14T22:13:20"),
+            "{mark}"
+        );
+        assert_eq!(creator_mark(&text, "alice"), Some(mark));
+        assert_eq!(creator_mark(&text, "bob"), None);
     }
 
     #[test]
