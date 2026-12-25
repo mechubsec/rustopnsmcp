@@ -10,6 +10,8 @@
 <p align="center"><strong>Enterprise MCP server for OPNsense — curated tools, scoped access, audited change control</strong><br>
 <em>a mechub project — sovereign network-security automation</em></p>
 
+<p align="center"><img src="https://img.shields.io/badge/status-beta-yellow" alt="status: beta"></p>
+
 > **Unofficial / community project.** This is an independent community project and does not claim affiliation with or endorsement by Deciso B.V. or the OPNsense project. Product names and trademarks are used only to identify the systems with which the software interoperates.
 
 ---
@@ -28,6 +30,9 @@ What lives here is the OPNsense resource model, the tool surface and the
 workflows.
 
 ## Status
+
+**[v1.0.0](https://github.com/mechubsec/rustopnsmcp/releases/tag/v1.0.0) is the first release (beta).** It has run only
+against the maintainer's lab firewall so far.
 
 **Verified against OPNsense 26.7.5 and 26.7.11 (opnsense-lab):** every read, change
 sets of every kind it writes, the confirm window, a forced partial apply, a config
