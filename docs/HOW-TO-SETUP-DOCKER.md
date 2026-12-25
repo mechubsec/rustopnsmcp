@@ -6,10 +6,6 @@ a bearer token. Commands are POSIX shell. For the LXC/systemd install see
 [operations guide](OPERATIONS.md) and [AUDIT.md](AUDIT.md) (the container
 differs only where this page says so).
 
-> **Under construction.** No version has been released, so the published
-> images below do not exist yet. Until the first tag, build the image locally
-> (see Building locally) and set `image=rustopnsmcp:local`.
-
 ## Docker
 
 Images are published on every version tag to two registries:
