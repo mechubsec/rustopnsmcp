@@ -194,7 +194,7 @@ async fn main() -> Result<()> {
         _ => None,
     };
     let options = rustopnsmcp::server::ServerOptions {
-        token_store: token_store.clone(),
+        token_store,
         device_leases: Some(device_leases),
         feed_origins,
         web_enabled_approver: cli.web_approver.web_enabled_approver,
@@ -211,11 +211,11 @@ async fn main() -> Result<()> {
 
     let served = match cli.common.transport {
         mecmcp_runtime::cli::Transport::Stdio => {
-            install_sighup_reload(registry, Some(server.clone()), None, audit_sink)?;
+            install_sighup_reload(registry, server.clone(), audit_sink)?;
             serve_stdio(server).await
         }
         mecmcp_runtime::cli::Transport::StreamableHttp => {
-            serve_http(server, &cli, registry, token_store, audit_sink).await
+            serve_http(server, &cli, registry, audit_sink).await
         }
     };
 
@@ -264,8 +264,7 @@ fn load_listener_tls(args: &mecmcp_runtime::cli::Cli) -> Result<Option<Arc<rustl
 /// reload the token store, and reopen the audit file.
 fn perform_sighup_reload(
     registry: &DeviceRegistry,
-    server: Option<&OpnsenseServer>,
-    token_store: Option<&mecmcp_auth::TokenStoreFile<WriteLimit>>,
+    server: &OpnsenseServer,
     audit_sink: Option<&AuditFileSink>,
 ) {
     let registry_reloaded = match registry.reload() {
@@ -283,8 +282,8 @@ fn perform_sighup_reload(
         }
     };
 
-    if registry_reloaded && let Some(srv) = server {
-        match srv.rebuild_clients() {
+    if registry_reloaded {
+        match server.rebuild_clients() {
             Ok(count) => {
                 tracing::info!(target: "audit", clients = count, "HTTP clients rebuilt from reloaded inventory");
             }
@@ -294,7 +293,7 @@ fn perform_sighup_reload(
         }
     }
 
-    if let Some(store) = token_store {
+    if let Some(store) = server.token_store() {
         match store.reload() {
             Ok(()) => {
                 let count = store.store().len();
@@ -320,17 +319,11 @@ fn perform_sighup_reload(
 
 fn install_sighup_reload(
     registry: Arc<DeviceRegistry>,
-    server: Option<OpnsenseServer>,
-    token_store: Option<Arc<mecmcp_auth::TokenStoreFile<WriteLimit>>>,
+    server: OpnsenseServer,
     audit_sink: Option<Arc<AuditFileSink>>,
 ) -> std::io::Result<()> {
     mecmcp_runtime::signals::install_hup_handler(move || {
-        perform_sighup_reload(
-            &registry,
-            server.as_ref(),
-            token_store.as_deref(),
-            audit_sink.as_deref(),
-        );
+        perform_sighup_reload(&registry, &server, audit_sink.as_deref());
     })
 }
 
@@ -347,15 +340,9 @@ async fn serve_http(
     handler: OpnsenseServer,
     cli: &OpnsCli,
     registry: Arc<DeviceRegistry>,
-    token_store: Option<Arc<mecmcp_auth::TokenStoreFile<WriteLimit>>>,
     audit_sink: Option<Arc<AuditFileSink>>,
 ) -> Result<()> {
-    install_sighup_reload(
-        registry,
-        Some(handler.clone()),
-        token_store.clone(),
-        audit_sink,
-    )?;
+    install_sighup_reload(registry, handler.clone(), audit_sink)?;
 
     let limits = cli.limits.to_limits_config();
     limits
@@ -365,7 +352,6 @@ async fn serve_http(
     let shutdown = CancellationToken::new();
     let router = build_http_router(
         handler,
-        token_store,
         cli.common.allowed_host.clone(),
         cli.common.allowed_origin.clone(),
         limits,

@@ -225,6 +225,13 @@ impl OpnsenseServer {
         Err("OPNsense authentication failed for one or more devices")
     }
 
+    /// The live token store: the one source for login, the SIGHUP reload and
+    /// the creator check, so none of them can be on while another is off.
+    #[must_use]
+    pub fn token_store(&self) -> Option<Arc<mecmcp_auth::TokenStoreFile<WriteLimit>>> {
+        self.options.token_store.clone()
+    }
+
     /// Get a reference to the client for a device.
     fn client_for(&self, device: &str) -> Result<OpnsenseClient, Box<CallToolResult>> {
         let clients = self
@@ -389,7 +396,7 @@ impl OpnsenseServer {
         fingerprint: &str,
         mutations: &[StagedMutation],
         preimage: &Preimage,
-        caller: Option<&mecmcp_auth::CallerCtx<WriteLimit>>,
+        creator_mark: String,
     ) -> Result<ChangeSetRecord, Box<CallToolResult>> {
         let actions = actions_for(mutations, preimage)
             .iter()
@@ -415,15 +422,7 @@ impl OpnsenseServer {
                 .saturating_add(self.coordinator.approval_ttl().as_secs()),
             operation_id: None,
             // This server's use of the field: which issued token made the plan.
-            policy_signature: self
-                .options
-                .token_store
-                .as_ref()
-                .zip(caller)
-                .and_then(|(file, caller)| {
-                    lifecycle::creator_mark(&file.store(), &caller.token_name)
-                })
-                .unwrap_or_default(),
+            policy_signature: creator_mark,
             targets: Vec::new(),
             preview: Some(PreviewRecord {
                 digest: preview_digest(&artifact),
@@ -1558,6 +1557,13 @@ impl OpnsenseServer {
             return tool_error(error);
         }
         let owner = Self::principal(caller.as_ref());
+        // Before the device reads: a token revoked and re-added under this
+        // name while they run must not become the plan's creator.
+        let creator_mark = self
+            .token_store()
+            .zip(caller.as_ref())
+            .and_then(|(file, caller)| lifecycle::creator_mark(&file.store(), &caller.token_name))
+            .unwrap_or_default();
         let client = match self.client_for(&args.device) {
             Ok(client) => client,
             Err(result) => return *result,
@@ -1619,7 +1625,7 @@ impl OpnsenseServer {
             &live,
             &mutations,
             &preimage,
-            caller.as_ref(),
+            creator_mark,
         ) {
             Ok(record) => record,
             Err(result) => return *result,
@@ -1808,7 +1814,7 @@ impl OpnsenseServer {
             Err(refusal) => return tool_error(format!("apply refused: {refusal}")),
         };
         // The creator's limit as it is now: a reload is seen at once.
-        if let Some(file) = &self.options.token_store
+        if let Some(file) = self.token_store()
             && let Err(refusal) = lifecycle::check_creator(
                 &file.store(),
                 &record,

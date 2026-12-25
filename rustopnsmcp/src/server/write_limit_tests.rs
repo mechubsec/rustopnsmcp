@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -81,7 +82,6 @@ impl HttpRig {
         server.options.token_store = Some(Arc::clone(&store));
         let plan = crate::http_transport::build_http_router(
             server,
-            Some(Arc::clone(&store)),
             vec![],
             vec![],
             mecmcp_transport::LimitsConfig::default(),
@@ -484,6 +484,26 @@ fn revoke_limited(http: &HttpRig) {
     assert!(TokenStoreFile::<WriteLimit>::revoke(&http.tokens_file, "limited", &KNOWN).unwrap());
 }
 
+/// Revoke `limited` and mint an unlimited token under the same name.
+fn replace_limited(http: &HttpRig) {
+    revoke_limited(http);
+    TokenStoreFile::<WriteLimit>::add_with_options(
+        &http.tokens_file,
+        "limited",
+        ScopeSet::Wildcard,
+        ScopeSet::Wildcard,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        &KNOWN,
+    )
+    .unwrap();
+}
+
 /// `free` applies; the refusal reaches it whole, and nothing happened.
 async fn assert_apply_refused(rig: &Rig, http: &HttpRig, created: &Value, message: &str) {
     let (is_error, _, text) = http.call("free", APPLY, apply_args(created, 0)).await;
@@ -535,22 +555,7 @@ async fn apply_is_refused_after_the_creator_is_revoked() {
 #[tokio::test(flavor = "multi_thread")]
 async fn apply_is_refused_after_revoke_and_add_under_the_same_name() {
     let (rig, http, created) = planned_by_limited().await;
-    revoke_limited(&http);
-    TokenStoreFile::<WriteLimit>::add_with_options(
-        &http.tokens_file,
-        "limited",
-        ScopeSet::Wildcard,
-        ScopeSet::Wildcard,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        &KNOWN,
-    )
-    .unwrap();
+    replace_limited(&http);
     http.store.reload().unwrap();
     assert_apply_refused(&rig, &http, &created, GONE).await;
 }
@@ -593,4 +598,30 @@ async fn a_limited_token_can_confirm_its_own_open_window() {
         mecmcp_changeset::ChangeSetState::Applied
     );
     assert_eq!(rig.device.description_of(&mine).as_deref(), Some("changed"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_replaced_during_create_does_not_inherit_the_plan() {
+    let (rig, mine, _, entry) = two_rules().await;
+    let http = HttpRig::start(
+        &rig,
+        &[("limited", WRITER, Some(&[&entry])), ("free", WRITER, None)],
+    )
+    .await;
+    let arguments = create_args(&rig, &[&mine]).await;
+    rig.device.seen.lock().unwrap().clear();
+    rig.device.search_delay_ms.store(500, Ordering::SeqCst);
+    let replace_mid_create = async {
+        while rig.device.seen.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        replace_limited(&http);
+        http.store.reload().unwrap();
+    };
+    let ((is_error, created, text), ()) =
+        tokio::join!(http.call("limited", CREATE, arguments), replace_mid_create);
+    assert!(!is_error, "{text}");
+    rig.device.search_delay_ms.store(0, Ordering::SeqCst);
+    rig.device.seen.lock().unwrap().clear();
+    assert_apply_refused(&rig, &http, &created, GONE).await;
 }
