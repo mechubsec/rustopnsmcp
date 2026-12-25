@@ -6,10 +6,18 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-24
+
+No change to the tools or to how the server behaves.
+
 ### Added
 
 - `server.json` and a release job that lists each release in the official MCP
   Registry, plus the image label the registry checks for ownership.
+
+### Changed
+
+- Dependency updates, including rmcp and tokio.
 
 ## [1.0.0] - 2026-12-24
 
