@@ -88,6 +88,8 @@ LABEL org.opencontainers.image.title="rustopnsmcp"
 LABEL org.opencontainers.image.description="OPNsense MCP server"
 LABEL org.opencontainers.image.source="https://github.com/mechubsec/rustopnsmcp"
 LABEL org.opencontainers.image.licenses="MIT"
+# Official MCP Registry ownership check: must equal server.json "name".
+LABEL io.modelcontextprotocol.server.name="io.github.mechubsec/rustopnsmcp"
 
 # ENTRYPOINT carries what must always hold: config paths, the state file, and
 # the audit baseline. Docker replaces CMD when the caller supplies arguments,
