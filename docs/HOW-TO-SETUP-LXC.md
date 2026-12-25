@@ -6,9 +6,6 @@ otherwise. Replace `<vmid>` and `<version>` where they appear. For day-two work
 (reload, upgrade, audit) see [OPERATIONS.md](OPERATIONS.md); for who owns which
 file see [FILESYSTEM.md](../packaging/FILESYSTEM.md).
 
-> **Under construction.** No release exists yet, so the download step below has
-> nothing to fetch until the first version tag is published.
-
 ## 1. The container
 
 Use Debian 13, **unprivileged**, with **nesting enabled**. Without `nesting=1`,
