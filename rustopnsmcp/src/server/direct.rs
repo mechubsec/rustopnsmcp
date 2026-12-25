@@ -144,6 +144,7 @@ impl OpnsenseServer {
                        version than the plan showed: run check just before. An update or upgrade \
                        may reboot the device, and reboot does so at once, leaving it \
                        unreachable for a while. \
+                       A token with a write limit cannot confirm. \
                        Output is redacted: values matching known secret patterns (API keys \
                        and secrets, pre-shared keys, private keys, certificates, password \
                        hashes) are replaced before being returned, and device-sourced \
@@ -187,6 +188,7 @@ impl OpnsenseServer {
                        configuration was read back equal to the backup (verified). A revert restores \
                        config.xml but not running services: they keep their settings until \
                        each is reconfigured or the device reboots. \
+                       A token with a write limit cannot confirm. \
                        Output is redacted: values matching known secret patterns (API keys \
                        and secrets, pre-shared keys, private keys, certificates, password \
                        hashes) are replaced before being returned, and device-sourced \
@@ -222,6 +224,7 @@ impl OpnsenseServer {
                        The tool starts the job and returns without awaiting it, and the \
                        device reports no result: plan again later and compare \
                        modified_local. \
+                       A token with a write limit cannot confirm. \
                        Output is redacted: values matching known secret patterns (API keys \
                        and secrets, pre-shared keys, private keys, certificates, password \
                        hashes) are replaced before being returned, and device-sourced \
@@ -248,4 +251,4 @@ impl OpnsenseServer {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -9,6 +9,7 @@ use rustopnsmcp::cli::OpnsCli;
 use rustopnsmcp::http_transport::build_http_router;
 use rustopnsmcp::server::OpnsenseServer;
 use rustopnsmcp_core::inventory::DeviceRegistry;
+use rustopnsmcp_core::write_limit::WriteLimit;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -75,6 +76,11 @@ async fn main() -> Result<()> {
         env!("CARGO_PKG_VERSION"),
     );
     let cli = parsed.cli;
+    // Before any subcommand, so a misplaced `--write` stops all work.
+    rustopnsmcp::startup::check_write_count(std::env::args_os(), cli.write.len())
+        .map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
+    let write_limit = rustopnsmcp::startup::write_limit(cli.common.command.as_ref(), &cli.write)
+        .map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
 
     if let Some(Command::State { action }) = cli.common.command {
         let resolved = rustopnsmcp::state_cmd::run(action)
@@ -99,8 +105,30 @@ async fn main() -> Result<()> {
         }
         init_token_audit();
         let known_tools: Vec<&str> = rustopnsmcp_core::tools::TOOL_NAMES.to_vec();
-        return mecmcp_runtime::token_cmd::run(action, &[], &known_tools)
-            .map_err(|error| anyhow::anyhow!("{error}"));
+        // The shared table has no grant column, and the call consumes the action.
+        let listed = match &action {
+            TokenAction::List { tokens_file } => Some(tokens_file.clone()),
+            _ => None,
+        };
+        mecmcp_runtime::token_cmd::run_with_grant::<WriteLimit>(
+            action,
+            &[],
+            &known_tools,
+            write_limit,
+        )
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+        let Some(tokens_file) = listed else {
+            return Ok(());
+        };
+        let store_file = mecmcp_auth::TokenStoreFile::<WriteLimit>::load(&tokens_file)?;
+        let store = store_file.store();
+        if !store.is_empty() {
+            print!(
+                "\nWRITE LIMITS\n{}",
+                rustopnsmcp::startup::write_limit_lines(&store)
+            );
+        }
+        return Ok(());
     }
 
     mecmcp_runtime::cli_validate::validate_or_exit(&cli.common);
@@ -180,7 +208,15 @@ async fn main() -> Result<()> {
         .map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
     let device_leases = rustopnsmcp::startup::device_leases(&cli.device_lease_dir)
         .map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
+    // HTTP only: stdio has no tokens, and must start when the file is missing.
+    let token_store = match (&cli.common.transport, cli.common.tokens_file.as_deref()) {
+        (mecmcp_runtime::cli::Transport::StreamableHttp, Some(path)) => Some(Arc::new(
+            mecmcp_auth::TokenStoreFile::<WriteLimit>::load(path)?,
+        )),
+        _ => None,
+    };
     let options = rustopnsmcp::server::ServerOptions {
+        token_store,
         device_leases: Some(device_leases),
         feed_origins,
         web_enabled_approver: cli.web_approver.web_enabled_approver,
@@ -197,7 +233,7 @@ async fn main() -> Result<()> {
 
     let served = match cli.common.transport {
         mecmcp_runtime::cli::Transport::Stdio => {
-            install_sighup_reload(registry, Some(server.clone()), None, audit_sink)?;
+            install_sighup_reload(registry, server.clone(), audit_sink)?;
             serve_stdio(server).await
         }
         mecmcp_runtime::cli::Transport::StreamableHttp => {
@@ -250,8 +286,7 @@ fn load_listener_tls(args: &mecmcp_runtime::cli::Cli) -> Result<Option<Arc<rustl
 /// reload the token store, and reopen the audit file.
 fn perform_sighup_reload(
     registry: &DeviceRegistry,
-    server: Option<&OpnsenseServer>,
-    token_store: Option<&mecmcp_auth::TokenStoreFile<mecmcp_auth::NoGrant>>,
+    server: &OpnsenseServer,
     audit_sink: Option<&AuditFileSink>,
 ) {
     let registry_reloaded = match registry.reload() {
@@ -269,8 +304,8 @@ fn perform_sighup_reload(
         }
     };
 
-    if registry_reloaded && let Some(srv) = server {
-        match srv.rebuild_clients() {
+    if registry_reloaded {
+        match server.rebuild_clients() {
             Ok(count) => {
                 tracing::info!(target: "audit", clients = count, "HTTP clients rebuilt from reloaded inventory");
             }
@@ -280,7 +315,7 @@ fn perform_sighup_reload(
         }
     }
 
-    if let Some(store) = token_store {
+    if let Some(store) = server.token_store() {
         match store.reload() {
             Ok(()) => {
                 let count = store.store().len();
@@ -306,17 +341,11 @@ fn perform_sighup_reload(
 
 fn install_sighup_reload(
     registry: Arc<DeviceRegistry>,
-    server: Option<OpnsenseServer>,
-    token_store: Option<Arc<mecmcp_auth::TokenStoreFile<mecmcp_auth::NoGrant>>>,
+    server: OpnsenseServer,
     audit_sink: Option<Arc<AuditFileSink>>,
 ) -> std::io::Result<()> {
     mecmcp_runtime::signals::install_hup_handler(move || {
-        perform_sighup_reload(
-            &registry,
-            server.as_ref(),
-            token_store.as_deref(),
-            audit_sink.as_deref(),
-        );
+        perform_sighup_reload(&registry, &server, audit_sink.as_deref());
     })
 }
 
@@ -335,18 +364,7 @@ async fn serve_http(
     registry: Arc<DeviceRegistry>,
     audit_sink: Option<Arc<AuditFileSink>>,
 ) -> Result<()> {
-    let token_store = if let Some(ref path) = cli.common.tokens_file {
-        Some(Arc::new(mecmcp_auth::TokenStoreFile::load(path)?))
-    } else {
-        None
-    };
-
-    install_sighup_reload(
-        registry,
-        Some(handler.clone()),
-        token_store.clone(),
-        audit_sink,
-    )?;
+    install_sighup_reload(registry, handler.clone(), audit_sink)?;
 
     let limits = cli.limits.to_limits_config();
     limits
@@ -356,7 +374,6 @@ async fn serve_http(
     let shutdown = CancellationToken::new();
     let router = build_http_router(
         handler,
-        token_store,
         cli.common.allowed_host.clone(),
         cli.common.allowed_origin.clone(),
         limits,

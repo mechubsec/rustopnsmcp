@@ -1,5 +1,73 @@
 //! Startup decisions that can be tested without running `main`.
 
+use mecmcp_auth::TokenStore;
+use mecmcp_runtime::cli::{Command, TokenAction};
+use rustopnsmcp_core::write_limit::WriteLimit;
+
+/// Refuse when clap delivered fewer `--write` values than the process was given.
+///
+/// `args` are the raw process arguments, only counted: a global flag given at
+/// two command levels keeps one level's values and silently drops the rest.
+///
+/// # Errors
+///
+/// Returns a message naming the flag when the two counts differ.
+pub fn check_write_count(
+    args: impl IntoIterator<Item = std::ffi::OsString>,
+    delivered: usize,
+) -> Result<(), String> {
+    let given = args
+        .into_iter()
+        .filter(|arg| arg == "--write" || arg.as_encoded_bytes().starts_with(b"--write="))
+        .count();
+    if given == delivered {
+        return Ok(());
+    }
+    Err(format!(
+        "--write was given {given} times but {delivered} arrived; \
+         give every --write after the subcommand"
+    ))
+}
+
+/// Parse `--write` for the command it was given with; `None` when it is absent.
+///
+/// # Errors
+///
+/// Returns a message naming the flag when it was given with anything but
+/// `token add` or `token set-scopes`, or naming the entry that does not parse.
+pub fn write_limit(
+    command: Option<&Command>,
+    entries: &[String],
+) -> Result<Option<WriteLimit>, String> {
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    if !matches!(
+        command,
+        Some(Command::Token {
+            action: TokenAction::Add { .. } | TokenAction::SetScopes { .. }
+        })
+    ) {
+        return Err("--write applies only to `token add` and `token set-scopes`".to_owned());
+    }
+    WriteLimit::parse(entries)
+        .map(Some)
+        .map_err(|why| format!("--write: {why}"))
+}
+
+/// One line per token for `token list`: its name and what it may write.
+#[must_use]
+pub fn write_limit_lines(store: &TokenStore<WriteLimit>) -> String {
+    store
+        .entries()
+        .iter()
+        .map(|entry| match &entry.grant {
+            Some(limit) => format!("{}: {limit}\n", entry.name),
+            None => format!("{}: no object limit\n", entry.name),
+        })
+        .collect()
+}
+
 /// Validate `--commit-confirm-default-mins` the way rustjunosmcp does: at
 /// least one minute, and convertible to seconds without overflow.
 ///
@@ -402,5 +470,12 @@ mod tests {
         .unwrap_err();
         assert!(message.contains("audit-hmac.key"), "{message}");
         assert!(message.contains("install.sh"), "{message}");
+    }
+
+    #[test]
+    fn both_spellings_count_and_a_dropped_value_is_refused() {
+        let args = ["x", "--write", "a", "--write=b", "--writer"].map(Into::into);
+        assert!(check_write_count(args.clone(), 2).is_ok());
+        assert!(check_write_count(args, 1).is_err());
     }
 }

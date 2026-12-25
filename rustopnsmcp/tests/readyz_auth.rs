@@ -133,7 +133,6 @@ async fn call_tool(server: &OpnsenseServer, tool: &str) {
 async fn readyz(server: &OpnsenseServer) -> (u16, String) {
     let plan = rustopnsmcp::http_transport::build_http_router(
         server.clone(),
-        None,
         vec![],
         vec![],
         mecmcp_transport::LimitsConfig::default(),

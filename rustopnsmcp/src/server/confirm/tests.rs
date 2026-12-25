@@ -36,6 +36,8 @@ pub(crate) struct DeviceState {
     pub(crate) lose_next_add_answer: AtomicBool,
     /// `setRule` takes this long to answer, in milliseconds.
     pub(crate) set_rule_delay_ms: AtomicUsize,
+    /// `search_rule` takes this long to answer, in milliseconds.
+    pub(crate) search_delay_ms: AtomicUsize,
     /// Replies by path, for endpoints the filter-rule mock does not speak.
     pub(crate) canned: Mutex<std::collections::HashMap<String, Value>>,
     /// `(method, path)` of every request.
@@ -227,6 +229,10 @@ pub(crate) async fn start_mock() -> (Arc<DeviceState>, u16, String) {
                     .any(|slow| path.contains(slow))
                 {
                     let delay = state.set_rule_delay_ms.load(Ordering::SeqCst) as u64;
+                    tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                }
+                if path.ends_with("/search_rule") {
+                    let delay = state.search_delay_ms.load(Ordering::SeqCst) as u64;
                     tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                 }
                 let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);

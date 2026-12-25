@@ -14,14 +14,17 @@ use serde::{Deserialize, Serialize};
 /// The operation word of a policy entry or a staged mutation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Operation {
+pub enum Operation {
+    /// Create a resource.
     Create,
+    /// Update a resource.
     Update,
+    /// Delete a resource.
     Delete,
 }
 
 impl Operation {
-    fn of(mutation: &StagedMutation) -> Self {
+    pub(crate) fn of(mutation: &StagedMutation) -> Self {
         match mutation {
             StagedMutation::Create { .. } => Self::Create,
             StagedMutation::Update { .. } => Self::Update,
@@ -38,7 +41,7 @@ struct Entry {
 }
 
 /// The name serde gives a value, which is the word a policy entry uses.
-fn serde_word<T: Serialize>(value: &T) -> String {
+pub(crate) fn serde_word<T: Serialize>(value: &T) -> String {
     serde_json::to_value(value)
         .ok()
         .and_then(|word| word.as_str().map(str::to_owned))
@@ -46,7 +49,7 @@ fn serde_word<T: Serialize>(value: &T) -> String {
 }
 
 /// Read one entry word through serde, so new `ResourceKind` variants work.
-fn parse_word<T: for<'de> Deserialize<'de>>(word: &str) -> Option<T> {
+pub(crate) fn parse_word<T: for<'de> Deserialize<'de>>(word: &str) -> Option<T> {
     T::deserialize(StrDeserializer::<serde::de::value::Error>::new(word)).ok()
 }
 

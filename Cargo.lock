@@ -2390,6 +2390,7 @@ name = "rustopnsmcp-core"
 version = "1.0.1"
 dependencies = [
  "base64",
+ "mecmcp-auth",
  "mecmcp-changeset",
  "mecmcp-http",
  "mecmcp-inventory",

@@ -5,7 +5,7 @@
 //! and passes it in.
 
 use crate::server::OpnsenseServer;
-use mecmcp_auth::{BearerSyntax, CallerCtx, NoGrant, TokenStoreFile};
+use mecmcp_auth::{BearerSyntax, CallerCtx};
 use mecmcp_transport::{
     BearerAuthenticator, BearerBoundary, BearerResponseProfile, HostOriginPolicy,
     HttpTransportBuildError, HttpTransportConfig, InsecureBindAcknowledgement, LimitsConfig,
@@ -13,7 +13,6 @@ use mecmcp_transport::{
     ToolScopePreflight, TransportIdentity, build_streamable_http_router,
 };
 use rustopnsmcp_core::tools::WRITE_TOOLS;
-use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 /// Build the stage-1 preflight: tool scope and device scope, with no I/O.
@@ -27,7 +26,7 @@ pub fn build_preflight() -> ToolScopePreflight {
 }
 
 /// Build the complete HTTP router with `rustopnsmcp`-owned identity and scope
-/// fields.
+/// fields. Login uses the handler's token store; without one there is none.
 ///
 /// # Errors
 ///
@@ -36,7 +35,6 @@ pub fn build_preflight() -> ToolScopePreflight {
 #[allow(clippy::too_many_arguments)]
 pub fn build_http_router(
     handler: OpnsenseServer,
-    token_store: Option<Arc<TokenStoreFile<NoGrant>>>,
     allowed_hosts: Vec<String>,
     allowed_origins: Vec<String>,
     limits: LimitsConfig,
@@ -44,6 +42,7 @@ pub fn build_http_router(
     allow_insecure_bind: bool,
     shutdown: CancellationToken,
 ) -> Result<ServePlan, HttpTransportBuildError> {
+    let token_store = handler.token_store();
     let readiness_handler = handler.clone();
     let identity = TransportIdentity::new("rustopnsmcp", "opnsense", "rustopnsmcp", ["device"]);
     let host_origin = HostOriginPolicy::enforced(allowed_hosts, allowed_origins);

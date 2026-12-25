@@ -5,11 +5,12 @@ mod confirm;
 mod direct;
 mod lifecycle;
 mod respond;
+#[cfg(test)]
+mod write_limit_tests;
 
 pub use confirm::ConfirmOptions;
 pub(crate) use confirm::has_confirm_window;
 
-use mecmcp_auth::NoGrant;
 use mecmcp_changeset::{
     ChangeSetRecord, ChangeSetState, ChangesetCoordinator, PreviewRecord, change_set_digest,
     preview_digest,
@@ -29,12 +30,13 @@ use rmcp::{
     service::RequestContext,
     tool, tool_handler, tool_router,
 };
+use rustopnsmcp_core::write_limit::WriteLimit;
 use rustopnsmcp_core::{
     changeset::{
-        OpnsenseTransaction, Outcome, Preimage, ResourceKind, StagedMutation, State, actions_for,
-        apply_sequentially, canonicalize_mutations, check_single_resource_kind,
-        check_writable_fields, config_fingerprint, diff_against_preimage, mutations_of,
-        preimage_of, prepare_plan,
+        OpnsenseTransaction, Outcome, Preimage, ResourceKind, StagedAction, StagedMutation, State,
+        actions_for, actions_of, apply_sequentially, canonicalize_mutations,
+        check_single_resource_kind, check_writable_fields, config_fingerprint,
+        diff_against_preimage, mutations_of, preimage_of, prepare_plan,
     },
     client::OpnsenseClient,
     error::OpnsenseError,
@@ -93,6 +95,9 @@ pub struct ServerOptions {
     /// `--device-lease-dir`. `None` takes no cross-process lease; `main`
     /// always sets it, so only embedders and tests leave it out.
     pub device_leases: Option<Arc<mecmcp_device::FlockDeviceLock>>,
+    /// The live token store: apply reads the creating token from it. `None`
+    /// (stdio, or HTTP without tokens) skips that check.
+    pub token_store: Option<Arc<mecmcp_auth::TokenStoreFile<WriteLimit>>>,
 }
 
 impl Default for ServerOptions {
@@ -104,6 +109,7 @@ impl Default for ServerOptions {
             feed_origins: rustopnsmcp_core::changeset::FeedOrigins::default(),
             confirm: ConfirmOptions::default(),
             device_leases: None,
+            token_store: None,
         }
     }
 }
@@ -219,6 +225,13 @@ impl OpnsenseServer {
         Err("OPNsense authentication failed for one or more devices")
     }
 
+    /// The live token store: the one source for login, the SIGHUP reload and
+    /// the creator check, so none of them can be on while another is off.
+    #[must_use]
+    pub fn token_store(&self) -> Option<Arc<mecmcp_auth::TokenStoreFile<WriteLimit>>> {
+        self.options.token_store.clone()
+    }
+
     /// Get a reference to the client for a device.
     fn client_for(&self, device: &str) -> Result<OpnsenseClient, Box<CallToolResult>> {
         let clients = self
@@ -256,12 +269,12 @@ impl OpnsenseServer {
     }
 
     /// Recover the caller from the request context.
-    fn caller(context: &RequestContext<RoleServer>) -> Option<mecmcp_auth::CallerCtx<NoGrant>> {
-        caller_from_extensions::<NoGrant>(&context.extensions).cloned()
+    fn caller(context: &RequestContext<RoleServer>) -> Option<mecmcp_auth::CallerCtx<WriteLimit>> {
+        caller_from_extensions::<WriteLimit>(&context.extensions).cloned()
     }
 
     /// The principal behind this call.
-    fn principal(caller: Option<&mecmcp_auth::CallerCtx<NoGrant>>) -> String {
+    fn principal(caller: Option<&mecmcp_auth::CallerCtx<WriteLimit>>) -> String {
         caller.map_or_else(|| "unknown".to_owned(), |ctx| ctx.token_name.clone())
     }
 
@@ -274,7 +287,7 @@ impl OpnsenseServer {
     /// gate; `Unknown` is the honest fact, and `approve_change_set` refuses it
     /// exactly like it refuses `Agent`.
     fn approver_actor_type(
-        caller: Option<&mecmcp_auth::CallerCtx<NoGrant>>,
+        caller: Option<&mecmcp_auth::CallerCtx<WriteLimit>>,
     ) -> mecmcp_audit::ActorType {
         match caller {
             Some(ctx) => match ctx.actor_type {
@@ -383,6 +396,7 @@ impl OpnsenseServer {
         fingerprint: &str,
         mutations: &[StagedMutation],
         preimage: &Preimage,
+        creator_mark: String,
     ) -> Result<ChangeSetRecord, Box<CallToolResult>> {
         let actions = actions_for(mutations, preimage)
             .iter()
@@ -407,7 +421,8 @@ impl OpnsenseServer {
             expires_at_unix: unix_seconds_now()
                 .saturating_add(self.coordinator.approval_ttl().as_secs()),
             operation_id: None,
-            policy_signature: String::new(),
+            // This server's use of the field: which issued token made the plan.
+            policy_signature: creator_mark,
             targets: Vec::new(),
             preview: Some(PreviewRecord {
                 digest: preview_digest(&artifact),
@@ -1512,7 +1527,8 @@ impl OpnsenseServer {
                        actions must target one resource kind: alias, rule (firewall filter), \
                        port_forward, outbound_nat, one_to_one_nat, npt, route, vlan, vip \
                        (never CARP) or dhcp_host (Dnsmasq). Refused unless the device's \
-                       write policy in devices.json allows every action. An update of any \
+                       write policy in devices.json allows every action. A token's write \
+                       limit, if it has one, must allow every action too. An update of any \
                        kind but alias and rule is completed with the resource's current \
                        fields, and a create whose label already exists is refused. \
                        expected_fingerprint must come from get_opnsense_config_fingerprint; \
@@ -1542,6 +1558,13 @@ impl OpnsenseServer {
             return tool_error(error);
         }
         let owner = Self::principal(caller.as_ref());
+        // Before the device reads: a token revoked and re-added under this
+        // name while they run must not become the plan's creator.
+        let creator_mark = self
+            .token_store()
+            .zip(caller.as_ref())
+            .and_then(|(file, caller)| lifecycle::creator_mark(&file.store(), &caller.token_name))
+            .unwrap_or_default();
         let client = match self.client_for(&args.device) {
             Ok(client) => client,
             Err(result) => return *result,
@@ -1592,7 +1615,19 @@ impl OpnsenseServer {
             Err(error) => return respond::respond_device("create_opnsense_change_set", Err(error)),
         };
 
-        let record = match self.plan_record(&owner, &args.device, &live, &mutations, &preimage) {
+        if let Err(refusal) = check_own_limit(caller.as_ref(), &actions_for(&mutations, &preimage))
+        {
+            return tool_error(format!("change set refused: {refusal}"));
+        }
+
+        let record = match self.plan_record(
+            &owner,
+            &args.device,
+            &live,
+            &mutations,
+            &preimage,
+            creator_mark,
+        ) {
             Ok(record) => record,
             Err(result) => return *result,
         };
@@ -1633,7 +1668,8 @@ impl OpnsenseServer {
         description = "Approves a change set for apply. expected_digest is required and must \
                        be the plan_digest you reviewed; the approval is refused if the plan \
                        differs. The approver must be a second, human principal: the creating \
-                       token can never approve its own change set. Under --lab-mode change \
+                       token can never approve its own change set. The approver's write limit, \
+                       if any, must allow every action. Under --lab-mode change \
                        sets are approved by a waiver at creation and there is nothing to \
                        approve. \
                        Output is redacted: values matching known secret patterns (API keys \
@@ -1662,6 +1698,9 @@ impl OpnsenseServer {
             Ok(record) => record,
             Err(result) => return *result,
         };
+        if let Err(refusal) = check_stored_plan(caller.as_ref(), &record) {
+            return tool_error(format!("approval refused: {refusal}"));
+        }
 
         if record.actions.is_empty() {
             return tool_error("change set has nothing staged; there is nothing to approve");
@@ -1721,7 +1760,10 @@ impl OpnsenseServer {
                        written, if the plan digest differs or the live configuration \
                        fingerprint has changed since the plan was built. Apply is also \
                        refused while any other change set on the device is applying or has \
-                       an open confirm window. A firewall filter-rule change set opens a \
+                       an open confirm window. On a server with a token store, also refused if \
+                       the creating token is gone or expired, or if its or the caller's write \
+                       limit does not allow every action. A \
+                       firewall filter-rule change set opens a \
                        confirm window: omit confirm_timeout_mins for the server default, \
                        1-1440 for that many minutes, or 0 for none; the result is state \
                        applied_pending_confirm with operation_id (the change set id) and \
@@ -1771,6 +1813,21 @@ impl OpnsenseServer {
             .and_then(|mutations| self.registry.check_writes(&args.device, &mutations));
         if let Err(error) = policy_check {
             return tool_error(format!("apply refused: {error}"));
+        }
+        let actions = match check_stored_plan(caller.as_ref(), &record) {
+            Ok(actions) => actions,
+            Err(refusal) => return tool_error(format!("apply refused: {refusal}")),
+        };
+        // The creator's limit as it is now: a reload is seen at once.
+        if let Some(file) = self.token_store()
+            && let Err(refusal) = lifecycle::check_creator(
+                &file.store(),
+                &record,
+                &actions,
+                std::time::SystemTime::now(),
+            )
+        {
+            return tool_error(format!("apply refused: {refusal}"));
         }
         let window_mins = match lifecycle::pre_apply_gate(
             &record,
@@ -2193,6 +2250,43 @@ impl OpnsenseServer {
     }
 }
 
+/// Refuse `actions` that the caller's own write limit does not cover.
+///
+/// A caller without a token, or a token without a limit, is not limited.
+///
+/// # Errors
+///
+/// Returns a message naming the first action outside the limit.
+fn check_own_limit(
+    caller: Option<&mecmcp_auth::CallerCtx<WriteLimit>>,
+    actions: &[StagedAction],
+) -> Result<(), String> {
+    let outside = caller
+        .and_then(|caller| caller.grant.as_ref())
+        .and_then(|limit| limit.first_outside(actions));
+    match outside {
+        // Not "token": the shared redactor masks whatever follows that word.
+        Some(action) => Err(format!("{action} is outside this caller's write limit")),
+        None => Ok(()),
+    }
+}
+
+/// Decode a stored plan and refuse it if the caller's own write limit does
+/// not cover it.
+///
+/// # Errors
+///
+/// Returns why the plan cannot be read, or the first action outside the limit.
+fn check_stored_plan(
+    caller: Option<&mecmcp_auth::CallerCtx<WriteLimit>>,
+    record: &ChangeSetRecord,
+) -> Result<Vec<StagedAction>, String> {
+    let actions =
+        actions_of(&record.actions).map_err(|error| format!("stored change set: {error}"))?;
+    check_own_limit(caller, &actions)?;
+    Ok(actions)
+}
+
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for OpnsenseServer {
     fn get_info(&self) -> ServerConfig {
@@ -2222,7 +2316,7 @@ impl ServerHandler for OpnsenseServer {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
-        let caller = caller_from_extensions::<NoGrant>(&context.extensions);
+        let caller = caller_from_extensions::<WriteLimit>(&context.extensions);
         let tool = request.name.to_string();
         let mut audit = audit::open(caller, &tool, request.arguments.as_ref());
         let device = audit::device_hint(request.arguments.as_ref());
@@ -2240,7 +2334,14 @@ impl ServerHandler for OpnsenseServer {
             audit.deny("scope");
             return Ok(CallToolResponse::Complete(tool_error(error)));
         }
-        // Before the handler, so a refusal never reaches the device.
+        // Both gates run before the handler, so a refusal never reaches the device.
+        // A direct commit has no planned objects to check a limit against.
+        if confirmed_direct_commit && caller.is_some_and(|caller| caller.grant.is_some()) {
+            audit.deny("token_write_limit");
+            return Ok(CallToolResponse::Complete(tool_error(format!(
+                "{tool} refused: a caller with a write limit cannot direct-commit"
+            ))));
+        }
         if confirmed_direct_commit
             && let Err(refusal) = self.options.direct_commit.check(&mut audit)
         {
@@ -2258,7 +2359,7 @@ impl ServerHandler for OpnsenseServer {
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, rmcp::ErrorData> {
-        let caller = caller_from_extensions::<NoGrant>(&context.extensions);
+        let caller = caller_from_extensions::<WriteLimit>(&context.extensions);
         let all_tools = self.tool_router.list_all();
         let visible = filter_tools_for_scope(all_tools, caller, WRITE_TOOLS);
         Ok(ListToolsResult::with_all_items(visible))

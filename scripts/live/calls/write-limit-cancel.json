@@ -1,0 +1,3 @@
+[
+ {"name":"narrowed token cancels its plan","tool":"cancel_opnsense_change_set","arguments":{"device":"opnsense-lab","change_set_id":"$cs"},"expect":"ok","pointers":{"/state":"^cancelled$"}}
+]

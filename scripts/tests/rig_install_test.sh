@@ -53,7 +53,7 @@ case \$1 in
       sh) shift 2; cmd="\$(printf '%s' "\$1" | sed -E "s#(^|[ >])/(etc|usr|var)/#\\1\$root/\\2/#g")"
           if [ -n "\${ZERO_WRITES:-}" ]; then sh -c "\$cmd" </dev/null; else sh -c "\$cmd"; fi ;;
       stat) shift; fmt=\$2; shift 2; for f in "\$@"; do stat -c "\$fmt" "\$root\$f"; done | sed "s#\$root##" ;;
-      runuser) echo "p3-token-value" ;;
+      runuser) printf '%s\n' "\$@" > "$work/runuser-args"; echo "p3-token-value" ;;
       *) echo "unexpected guest command: \$*" >&2; exit 9 ;;
     esac ;;
 esac
@@ -153,6 +153,16 @@ for tools in 'a;id' 'a b' 'A_b' 'a,,b' ',a' 'a,' '$(id)' 'a*'; do
   reset
   if run rig-token.sh test-labmode-opns p3-lab agent "$tools" >/dev/null 2>&1; then fail "tool list '$tools' accepted"; fi
   [ ! -s "$work/ssh-calls" ] || fail "ssh ran for tool list '$tools'"
+done
+# 4c. Optional write limit: one argument in the guest, absent when not given; an unsafe entry is refused before ssh.
+reset; run rig-token.sh test-labmode-opns p3-lab agent create_opnsense_change_set "update alias example_blocklist" >/dev/null
+[ "$(grep -A1 -x -- --write "$work/runuser-args" | tail -1)" = "update alias example_blocklist" ] || fail "write limit mangled: $(tr '\n' '|' < "$work/runuser-args")"
+reset; run rig-token.sh test-labmode-opns p3-lab agent >/dev/null
+grep -q -- '--write' "$work/runuser-args" && fail "a write limit was sent although none was given"
+for entry in "update alias a'b" 'update alias $(id)' 'update alias a;id' 'update  alias' '*' ''; do
+  reset
+  if run rig-token.sh test-labmode-opns p3-lab agent create_opnsense_change_set "$entry" >/dev/null 2>&1; then fail "write limit '$entry' accepted"; fi
+  [ ! -s "$work/ssh-calls" ] || fail "ssh ran for write limit '$entry'"
 done
 echo "ok   token: tool list passed intact, wildcard default not globbed, unsafe lists refused before ssh"
 

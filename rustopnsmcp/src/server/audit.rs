@@ -5,9 +5,10 @@
 //! later cannot forget its record. `AuditScope` emits on drop.
 
 use mecmcp_audit::AuditScope;
-use mecmcp_auth::{CallerCtx, NoGrant};
+use mecmcp_auth::CallerCtx;
 use rmcp::model::{CallToolResponse, JsonObject};
 use rustopnsmcp_core::tools::{TOOL_NAMES, WRITE_TOOLS};
+use rustopnsmcp_core::write_limit::WriteLimit;
 
 /// The registered `&'static str` for `tool`, or `"unknown_tool"`.
 ///
@@ -92,7 +93,7 @@ pub(crate) fn direct_commit_hints(arguments: Option<&JsonObject>) -> Vec<(&'stat
 
 /// Open the scope for one call.
 pub(crate) fn open(
-    caller: Option<&CallerCtx<NoGrant>>,
+    caller: Option<&CallerCtx<WriteLimit>>,
     tool: &str,
     arguments: Option<&JsonObject>,
 ) -> AuditScope {

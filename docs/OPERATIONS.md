@@ -95,7 +95,116 @@ previous inventory. `add_device` never writes a policy and leaves existing ones
 as they are.
 
 `--allow-direct-commit` alone governs the [direct commits](#direct-commits). The
-write policy above lists change-set operations only and does not limit them.
+write policy above lists change-set operations only and does not limit them. A
+token with a [write limit](#token-write-limits) cannot confirm one.
+
+## Token write limits
+
+A token can be limited in what it may write: which operations, on which kinds,
+and optionally on which single objects. A token without a limit is not limited
+by kind or object. The `devices.json` write policy still applies; a change needs
+both.
+
+```sh
+rustopnsmcp token add --tokens-file /var/lib/rustopnsmcp/tokens.json \
+  --name alias-updater --devices fw-example \
+  --tools get_opnsense_config_fingerprint,create_opnsense_change_set,get_opnsense_change_set_status \
+  --write "update alias example_blocklist"
+```
+
+Run it as the service user ([setup](HOW-TO-SETUP-LXC.md#5-mint-the-first-token)).
+`--write` is repeatable; put every `--write` after the subcommand (giving it
+both before and after the subcommand is refused). It is accepted by `token add`
+and `token set-scopes` only; anywhere else it is refused. An entry is
+`<operation> [<kind> [<object>]]`:
+
+| Entry | Allows |
+|---|---|
+| `update` | updating every kind |
+| `update alias` | updating any alias |
+| `update alias example_blocklist` | updating that one alias |
+| `delete rule <full UUID>` | deleting that one rule |
+| `create alias example_blocklist` | creating an alias with exactly that name |
+
+The operations and kinds are the words of the [write policy](#write-policy). An
+object is a UUID, or for aliases a name. Every other kind is labelled by a
+description two objects can share, so only a UUID is accepted; `create` cannot
+take a UUID, because the device assigns it. A UUID matches the object whatever
+it is now called. A name must match exactly, and a token limited to a name
+cannot rename that alias. An empty list, a duplicate entry, a glob, an unknown
+word, a name for another kind and `create` with a UUID are refused when the
+token is written and when the store is loaded.
+
+**Restart on the new version before writing a limit.** The installer does not
+restart the service, and a server from 1.0.1 or older that is still running
+cannot read a store that holds a limit. `set-scopes --write ... --server-pid`
+still succeeds and `token list` shows the limit, but the old server's reload
+fails and it keeps the store it had: the token stays unlimited, a later
+`revoke` does not take effect (the revoked token still gets in), and a newly
+added token is refused. The only sign is `token store reload failed` in its
+log, and it will not start again on that store until it runs the new version.
+If this happened, restart on the new version.
+
+**Changing a limit.** `token set-scopes --name … --write …` replaces the whole
+list, and needs `--yes` even to narrow it. A limit cannot be removed from a
+token: issue a new token. `token rotate` keeps the limit. `token list` prints
+each token's limit, or `no object limit`.
+
+A running server sees `set-scopes` and `revoke` only after it reloads: pass
+`--server-pid`, or [send SIGHUP](#reloading-with-sighup). A reload that lands
+after an apply has passed its checks does not stop that apply.
+
+### What is checked
+
+| Call | Whose limit |
+|---|---|
+| `create_opnsense_change_set` | the caller's, after the objects are read and before the plan is stored |
+| `approve_opnsense_change_set` | the caller's |
+| `apply_opnsense_change_set` | the caller's and the creating token's current one, before anything is written |
+| a direct-commit tool with `confirm: true` | refused for any token with a limit, even with `--allow-direct-commit` |
+| confirm, cancel, status, list, a direct-commit plan | none |
+
+One action outside the limit refuses the whole change set. The message names the
+first such action by position, operation, kind and UUID (for a create, the
+requested name or description), for example `action 1 (update alias <uuid>) is
+outside this caller's write limit`, or `... is outside the write limit of the
+creator of this change set`. Rollback after a failed apply and the revert when a
+confirm window lapses are never blocked.
+
+### A plan ends with its token
+
+On a server with a token store, apply is refused when the token that created the
+plan is revoked or expired, limited or not. A new token under the same name does
+not release the old token's plans; `rotate` and `set-scopes` keep the token.
+
+**After the upgrade, make every pending plan again.** A plan with no recorded
+creator (made before the upgrade, over stdio or with `--allow-no-auth`) is
+refused by a server with a token store: `the creator of this change set is gone,
+expired or was not recorded; plan it again`. The old plan still holds its
+owner's pending slot on that device until it is cancelled or expires.
+
+### What a limit does not cover
+
+- Under stdio, and with `--allow-no-auth`, there are no tokens and no limit
+  applies.
+- Reads, single fields and values: a limit cannot say "only add addresses".
+- An alias can be used by many rules. A token that may update one alias can
+  change what those rules match.
+- A delete by name is only as strong as the token's other rename rights. With
+  `update alias` (any alias) and `delete alias trash`, a token can rename another
+  alias to `trash` and delete it, if no alias named `trash` is in the way. Pair a
+  delete-by-name with updates limited to names.
+- A limit applies on every device the token may use. An alias name means the
+  alias of that name on each of them. For a different limit per device, issue
+  one token per device.
+- OPNsense loads a whole subsystem at once. Applying a permitted change also
+  activates edits that someone else saved there and had not yet applied.
+- Deleting and recreating an object gives it a new UUID, so a UUID entry stops
+  matching. It fails closed.
+- `add_device` and `reload_devices` are governed by the tool scope alone.
+
+**Downgrade:** 1.0.1 and older cannot read a token store that holds a limit and
+will not start with it. Revoke limited tokens before going back.
 
 ## Confirm window for filter rules
 
@@ -410,6 +519,9 @@ so no fetch error is reported.
    Any failure stops it with nothing written.
 3. `systemctl restart rustopnsmcp`. The installer never starts or enables the
    service.
+4. Coming from 1.0.1 or older, [make pending plans again](#a-plan-ends-with-its-token),
+   and write no [token limit](#token-write-limits) before the restart in step 3:
+   the old server would not enforce it.
 
 The installer never overwrites `tokens.json`, `changeset-state.json`,
 `devices.json`, `credentials.env` or `audit-hmac.key`. Before changing anything
