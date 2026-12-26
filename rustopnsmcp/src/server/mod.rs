@@ -3,6 +3,8 @@
 mod audit;
 mod confirm;
 mod direct;
+#[cfg(test)]
+mod evidence_tests;
 mod lifecycle;
 mod respond;
 #[cfg(test)]
@@ -66,6 +68,18 @@ const RESULT_LIMITS: ResultLimits = ResultLimits {
 /// one-line change here rather than a re-plumb of every call site below.
 const OPNSENSE_PROFILE: mecmcp_redact::Profile = mecmcp_redact::Profile::new(&[], &[]);
 
+/// The word a result and its receipt use for how an apply ended.
+fn state_word(state: State) -> &'static str {
+    match state {
+        State::Applied => "applied",
+        State::AppliedUnverified => "applied_unverified",
+        State::Partial => "partial",
+        State::PartialRollbackFailed => "partial_rollback_failed",
+        State::RefusedStale => "refused_stale",
+        State::NotLoaded => "not_loaded",
+    }
+}
+
 /// Seconds since the Unix epoch.
 ///
 /// A clock before the epoch is not a case worth branching on; it reports 0,
@@ -98,6 +112,11 @@ pub struct ServerOptions {
     /// The live token store: apply reads the creating token from it. `None`
     /// (stdio, or HTTP without tokens) skips that check.
     pub token_store: Option<Arc<mecmcp_auth::TokenStoreFile<WriteLimit>>>,
+    /// Every device write holds a token of this; a stop closes it and waits.
+    pub device_work: tokio_util::task::TaskTracker,
+    /// The SSDF evidence recorder: the same `Arc` the coordinator holds, since
+    /// a second recorder on one run would fork the chain.
+    pub evidence: Option<Arc<mecmcp_audit::recorder::EvidenceRecorder>>,
 }
 
 impl Default for ServerOptions {
@@ -110,6 +129,8 @@ impl Default for ServerOptions {
             confirm: ConfirmOptions::default(),
             device_leases: None,
             token_store: None,
+            device_work: tokio_util::task::TaskTracker::new(),
+            evidence: None,
         }
     }
 }
@@ -1640,7 +1661,13 @@ impl OpnsenseServer {
             .map(|preview| preview.artifact.clone())
             .unwrap_or_default();
 
-        let created = match lifecycle::finish_creation(&self.coordinator, record).await {
+        let created = match lifecycle::finish_creation(
+            &self.coordinator,
+            self.options.evidence.as_deref(),
+            record,
+        )
+        .await
+        {
             Ok(created) => created,
             Err(refusal) => return tool_error(refusal),
         };
@@ -1865,7 +1892,7 @@ impl OpnsenseServer {
                 error.message()
             ));
         }
-        let (claimed, _lease) = match self
+        let (claimed, _work) = match self
             .claim_for_apply(&args.change_set_id, &args.device)
             .await
         {
@@ -1909,6 +1936,35 @@ impl OpnsenseServer {
             return tool_error(format!("apply refused: {e}"));
         }
 
+        let principal = Self::principal(caller.as_ref());
+        // On disk before the firewall is touched, or the firewall is not.
+        if let Some(evidence) = &self.options.evidence
+            && let Err(error) = evidence.apply_intent(
+                &args.change_set_id,
+                &args.change_set_id,
+                &args.device,
+                &principal,
+            )
+        {
+            tracing::error!(change_set_id = %args.change_set_id, %error, "apply refused");
+            self.settle_failed(
+                claimed,
+                "a claimed change set could not be settled after its apply intent failed to save",
+            )
+            .await;
+            self.record_result(
+                &args.change_set_id,
+                &args.device,
+                &principal,
+                "refused: the apply-intent record could not be saved",
+            );
+            return tool_error(
+                "apply refused: the apply-intent evidence record could not be saved; nothing was \
+                 written to the device, and the change set is recorded as failed. Fix the evidence \
+                 outbox, then plan again.",
+            );
+        }
+
         let outcome = apply_sequentially(&client, &preimage, &mutations).await;
         let applied = matches!(outcome.state, State::Applied | State::AppliedUnverified);
         let mut window_note = None;
@@ -1917,7 +1973,7 @@ impl OpnsenseServer {
                 window_note =
                     Some("not opened: a create's UUID is unknown, so a revert could not delete it");
             } else {
-                return match self.open_window(claimed, mins, &outcome).await {
+                return match self.open_window(claimed, mins, &outcome, &principal).await {
                     Ok(deadline) => Self::apply_outcome_response(
                         &args.change_set_id,
                         &outcome,
@@ -1932,6 +1988,16 @@ impl OpnsenseServer {
             }
         }
         let (settled_state, _) = lifecycle::settled_state(outcome.state);
+        self.record_result(
+            &args.change_set_id,
+            &args.device,
+            &principal,
+            if applied {
+                ""
+            } else {
+                state_word(outcome.state)
+            },
+        );
 
         let mut settled = claimed;
         settled.state = settled_state;
@@ -1982,14 +2048,7 @@ impl OpnsenseServer {
         outcome: &Outcome,
         extra: serde_json::Value,
     ) -> CallToolResult {
-        let state_str = match outcome.state {
-            State::Applied => "applied",
-            State::AppliedUnverified => "applied_unverified",
-            State::Partial => "partial",
-            State::PartialRollbackFailed => "partial_rollback_failed",
-            State::RefusedStale => "refused_stale",
-            State::NotLoaded => "not_loaded",
-        };
+        let state_str = state_word(outcome.state);
         let succeeded = matches!(outcome.state, State::Applied | State::AppliedUnverified);
 
         let mut result = serde_json::json!({

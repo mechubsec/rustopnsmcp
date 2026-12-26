@@ -80,7 +80,8 @@ IPAddressAllow=192.168.0.0/16
 IPAddressAllow=10.0.0.0/8
 IPAddressAllow=172.16.0.0/12
 
-TimeoutStopSec=45
+# A stop finishes the device change in progress before the process exits.
+TimeoutStopSec=300
 
 [Install]
 WantedBy=multi-user.target

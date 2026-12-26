@@ -104,8 +104,8 @@ impl OpnsenseServer {
         if excludes_change_sets && let Err(refusal) = self.require_firmware_settled(device).await {
             return tool_error(format!("{tool} {refusal}"));
         }
-        let _lease = match self.take_lease(device, tool).await {
-            Ok(lease) => lease,
+        let _work = match self.take_lease(device, tool).await {
+            Ok(work) => work,
             Err(refusal) => return tool_error(refusal),
         };
         if starts_firmware_job {

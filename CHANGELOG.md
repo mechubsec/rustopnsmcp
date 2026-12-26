@@ -6,6 +6,17 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- In 1.0.0 to 1.1.1 the SSDF evidence export recorded no proposal, apply or
+  result. It now sends all three with the approval or waiver. See
+  [AUDIT.md](docs/AUDIT.md#evidence-pipeline-flags).
+- In 1.0.0 to 1.1.1 a stop ended the process at once. It dropped records still
+  in memory and could cut an apply short. A stop now refuses new changes,
+  finishes the one in progress and flushes the export. The packaged unit allows
+  300 seconds for it, and the Compose example 5 minutes. See
+  [OPERATIONS.md](docs/OPERATIONS.md#stopping-and-restarting).
+
 ## [1.1.1] - 2026-12-26
 
 ### Security

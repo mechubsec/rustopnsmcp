@@ -3,6 +3,7 @@
 use anyhow::{Context as _, Result, bail};
 use mecmcp_audit::AuditFileSink;
 use mecmcp_runtime::cli::{Command, TokenAction};
+use mecmcp_runtime::shutdown::GracefulShutdown;
 use mecmcp_transport::serve_router;
 use rmcp::ServiceExt;
 use rustopnsmcp::cli::OpnsCli;
@@ -12,6 +13,7 @@ use rustopnsmcp_core::inventory::DeviceRegistry;
 use rustopnsmcp_core::write_limit::WriteLimit;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
 /// Install a minimal audit subscriber for token operations.
 ///
@@ -65,8 +67,19 @@ fn init_audit(args: &mecmcp_runtime::cli::Cli) -> Result<Option<Arc<AuditFileSin
     }
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("starting the async runtime")?;
+    let result = runtime.block_on(run());
+    // Not a plain drop: stdio's stdin read parks a blocking thread until
+    // stdin closes, and a drop would wait for it after SIGTERM.
+    runtime.shutdown_background();
+    result
+}
+
+async fn run() -> Result<()> {
     // aws-lc-rs, not ring: every mecmcp server in this family standardizes on
     // this provider.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -192,14 +205,15 @@ async fn main() -> Result<()> {
         None => None,
     };
 
+    let recorder = evidence
+        .as_ref()
+        .map(mecmcp_audit::EvidenceService::recorder);
     let coordinator = rustopnsmcp::changeset_state::build_coordinator_with(
         cli.state_file.as_deref(),
         std::time::Duration::from_secs(cli.approval_timeout_secs),
         cli.lab_mode(),
         approval_digest_key,
-        evidence
-            .as_ref()
-            .map(mecmcp_audit::EvidenceService::recorder),
+        recorder.clone(),
     )
     .map_err(|error| anyhow::anyhow!("{error}"))?;
 
@@ -215,10 +229,13 @@ async fn main() -> Result<()> {
         )),
         _ => None,
     };
+    let device_work = TaskTracker::new();
     let options = rustopnsmcp::server::ServerOptions {
         token_store,
         device_leases: Some(device_leases),
         feed_origins,
+        device_work: device_work.clone(),
+        evidence: recorder,
         web_enabled_approver: cli.web_approver.web_enabled_approver,
         inventory_readonly: cli.inventory_readonly,
         direct_commit,
@@ -229,17 +246,38 @@ async fn main() -> Result<()> {
         },
     };
     let server = OpnsenseServer::new(Arc::clone(&registry), options, coordinator)?;
+    // Before the resume, which can start a revert.
+    let signal = GracefulShutdown::new()
+        .context("installing the shutdown handlers")?
+        .subscribe();
+    let shutdown = CancellationToken::new();
+    tokio::spawn({
+        let (device_work, shutdown) = (device_work.clone(), shutdown.clone());
+        async move {
+            signal.await;
+            device_work.close();
+            shutdown.cancel();
+        }
+    });
     server.resume_after_restart().await;
 
     let served = match cli.common.transport {
         mecmcp_runtime::cli::Transport::Stdio => {
             install_sighup_reload(registry, server.clone(), audit_sink)?;
-            serve_stdio(server).await
+            serve_stdio(server, shutdown).await
         }
         mecmcp_runtime::cli::Transport::StreamableHttp => {
-            serve_http(server, &cli, registry, audit_sink).await
+            serve_http(server, &cli, registry, audit_sink, shutdown).await
         }
     };
+
+    // Serving has ended, for whatever reason: let a device write finish. No
+    // timeout here: systemd's TimeoutStopSec is the bound.
+    device_work.close();
+    if !device_work.is_empty() {
+        tracing::info!("waiting for a device change in progress before stopping");
+    }
+    device_work.wait().await;
 
     // Deliver what is still spooled. A failure is reported: the records stay
     // in the outbox for the next start, but an operator stopping the server
@@ -349,13 +387,19 @@ fn install_sighup_reload(
     })
 }
 
-async fn serve_stdio(handler: OpnsenseServer) -> Result<()> {
+async fn serve_stdio(handler: OpnsenseServer, shutdown: CancellationToken) -> Result<()> {
     tracing::info!("Starting MCP stdio service");
-    let service = handler
-        .serve((tokio::io::stdin(), tokio::io::stdout()))
-        .await?;
-    service.waiting().await?;
-    Ok(())
+    let serving = async {
+        let service = handler
+            .serve((tokio::io::stdin(), tokio::io::stdout()))
+            .await?;
+        service.waiting().await?;
+        anyhow::Ok(())
+    };
+    tokio::select! {
+        served = serving => served,
+        () = shutdown.cancelled() => Ok(()),
+    }
 }
 
 async fn serve_http(
@@ -363,6 +407,7 @@ async fn serve_http(
     cli: &OpnsCli,
     registry: Arc<DeviceRegistry>,
     audit_sink: Option<Arc<AuditFileSink>>,
+    shutdown: CancellationToken,
 ) -> Result<()> {
     install_sighup_reload(registry, handler.clone(), audit_sink)?;
 
@@ -371,7 +416,6 @@ async fn serve_http(
         .validate()
         .map_err(|error| anyhow::anyhow!("{error}"))?;
 
-    let shutdown = CancellationToken::new();
     let router = build_http_router(
         handler,
         cli.common.allowed_host.clone(),
@@ -379,7 +423,7 @@ async fn serve_http(
         limits,
         cli.enable_metrics,
         cli.common.allow_insecure_bind,
-        shutdown.clone(),
+        shutdown,
     )?;
 
     let bind_addr = format!("{}:{}", cli.common.host, cli.common.port).parse()?;

@@ -269,6 +269,8 @@ pub(crate) struct Rig {
     pub(crate) registry_file: PathBuf,
     /// Whether the server runs with `--allow-direct-commit`.
     pub(crate) allow_direct_commit: bool,
+    /// The recorder both the coordinator and the server are given.
+    pub(crate) evidence: Option<Arc<mecmcp_audit::recorder::EvidenceRecorder>>,
 }
 
 impl Rig {
@@ -285,6 +287,7 @@ impl Rig {
             server,
             client,
             allow_direct_commit,
+            evidence,
         } = self;
         async move {
             client.cancel().await.unwrap();
@@ -301,6 +304,7 @@ impl Rig {
                 registry_file,
                 state_file_configured,
                 allow_direct_commit,
+                evidence,
             )
             .await
         }
@@ -312,6 +316,14 @@ impl Rig {
 
     /// A rig whose server runs with `--allow-direct-commit` as given.
     pub(crate) async fn new_with(state_file_configured: bool, allow_direct_commit: bool) -> Rig {
+        Rig::new_recording(state_file_configured, allow_direct_commit, None).await
+    }
+
+    pub(crate) async fn new_recording(
+        state_file_configured: bool,
+        allow_direct_commit: bool,
+        evidence: Option<Arc<mecmcp_audit::recorder::EvidenceRecorder>>,
+    ) -> Rig {
         let (device, port, ca_pem) = start_mock().await;
         let dir = tempfile::tempdir().unwrap();
         let (ca, key, secret) = (
@@ -337,6 +349,7 @@ impl Rig {
             registry_file,
             state_file_configured,
             allow_direct_commit,
+            evidence,
         )
         .await
     }
@@ -347,13 +360,16 @@ impl Rig {
         registry_file: PathBuf,
         state_file_configured: bool,
         allow_direct_commit: bool,
+        evidence: Option<Arc<mecmcp_audit::recorder::EvidenceRecorder>>,
     ) -> Rig {
         let registry = Arc::new(DeviceRegistry::load(&registry_file).unwrap());
         let state_file = dir.path().join("state.json");
-        let coordinator = crate::changeset_state::build_coordinator(
+        let coordinator = crate::changeset_state::build_coordinator_with(
             state_file_configured.then_some(state_file.as_path()),
             Duration::from_secs(3600),
             true,
+            None,
+            evidence.clone(),
         )
         .unwrap();
         let options = ServerOptions {
@@ -366,6 +382,7 @@ impl Rig {
             },
             direct_commit: mecmcp_audit::DirectCommitPolicy::new(allow_direct_commit),
             device_leases: Some(crate::startup::device_leases(&dir.path().join("leases")).unwrap()),
+            evidence: evidence.clone(),
             ..ServerOptions::default()
         };
         let server = OpnsenseServer::new(registry, options, coordinator).unwrap();
@@ -383,6 +400,7 @@ impl Rig {
             dir,
             registry_file,
             allow_direct_commit,
+            evidence,
         }
     }
 
@@ -617,6 +635,7 @@ fn a_window_survives_the_task_id_round_trip() {
         created: BTreeMap::from([(1, "uuid-a".to_owned())]),
         reverted: BTreeSet::new(),
         reverting: false,
+        cancelled: false,
     };
     let encoded = window.task_id();
     assert_eq!(
@@ -975,6 +994,7 @@ async fn restarted_with_open_window(deadline_offset: i64) -> (Rig, Planned, Stri
         created: BTreeMap::new(),
         reverted: BTreeSet::new(),
         reverting: false,
+        cancelled: false,
     };
     let mut pending = claimed;
     pending.task_id = Some(window.task_id());
@@ -1436,4 +1456,69 @@ async fn this_process_does_not_collide_with_its_own_lease() {
         .await
         .unwrap();
     assert_eq!(rig.state_of(&second.id).await, ChangeSetState::Applied);
+}
+
+// ---- stopping --------------------------------------------------------------
+
+#[tokio::test]
+async fn a_stop_waits_until_a_running_apply_is_recorded() {
+    let (rig, uuid) = rig_with_one_rule().await;
+    let planned = rig.plan(vec![rename(&uuid, "renamed")]).await;
+    rig.device.set_rule_delay_ms.store(500, Ordering::SeqCst);
+    let tracker = rig.server.options.device_work.clone();
+    let stop = async {
+        while rig.device.writes() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        tracker.close();
+        tracker.wait().await;
+        rig.state_of(&planned.id).await
+    };
+    let ((is_error, _, text), state_at_stop) = tokio::join!(rig.apply(&planned, Some(0)), stop);
+    assert!(!is_error, "{text}");
+    assert_eq!(state_at_stop, ChangeSetState::Applied);
+}
+
+#[tokio::test]
+async fn a_stopping_server_refuses_an_apply_without_claiming_it() {
+    let (rig, uuid) = rig_with_one_rule().await;
+    let planned = rig.plan(vec![rename(&uuid, "renamed")]).await;
+    rig.server.options.device_work.close();
+
+    let (is_error, _, text) = rig.apply(&planned, Some(0)).await;
+
+    assert!(is_error);
+    assert!(
+        text.contains(
+            "apply_opnsense_change_set refused: the server is stopping; try again when it is back"
+        ),
+        "{text}"
+    );
+    assert_eq!(rig.device.writes(), 0);
+    assert_eq!(rig.state_of(&planned.id).await, ChangeSetState::Approved);
+
+    let rig = rig.restart(true).await;
+    let (is_error, _, text) = rig.apply(&planned, Some(0)).await;
+    assert!(!is_error, "{text}");
+}
+
+#[tokio::test]
+async fn a_lapse_while_stopping_writes_nothing_and_keeps_the_window() {
+    let (rig, uuid) = rig_with_one_rule().await;
+    let planned = rig.plan(vec![rename(&uuid, "renamed")]).await;
+    let (is_error, _, text) = rig.apply(&planned, Some(1)).await;
+    assert!(!is_error, "{text}");
+    let writes = rig.device.writes();
+    rig.server.options.device_work.close();
+
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+
+    assert_eq!(rig.device.writes(), writes);
+    let record = rig
+        .server
+        .coordinator
+        .change_set(&planned.id, DEVICE)
+        .await
+        .unwrap();
+    assert!(Window::of(&record).is_some_and(|window| !window.reverting));
 }
