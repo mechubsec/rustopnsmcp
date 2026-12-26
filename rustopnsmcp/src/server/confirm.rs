@@ -134,6 +134,9 @@ pub(crate) struct Window {
     /// A revert has started, so the change can no longer be confirmed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reverting: bool,
+    /// A cancel started that revert, not the deadline.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cancelled: bool,
 }
 
 impl Window {
@@ -357,6 +360,7 @@ impl OpnsenseServer {
             created: outcome.created_uuids.clone().into_iter().collect(),
             reverted: BTreeSet::new(),
             reverting: false,
+            cancelled: false,
         };
         let mut pending = claimed.clone();
         pending.task_id = Some(window.task_id());
@@ -643,8 +647,7 @@ impl OpnsenseServer {
             }
         };
         let mut audit = super::audit::open_window_revert(change_set_id, device, &record.owner);
-        // A reverting window before its deadline is a cancel being retried.
-        let reason = if window.reverting && unix_seconds_now() < window.confirm_deadline_unix {
+        let reason = if window.cancelled {
             REVERTED_CANCELLED
         } else {
             REVERTED_LAPSED
@@ -749,7 +752,8 @@ impl OpnsenseServer {
             .change_set(change_set_id, device)
             .await
             .ok()?;
-        let window = Window::of(&record)?;
+        let mut window = Window::of(&record)?;
+        window.cancelled |= !window.reverting;
         if !may_settle(&record, principal) {
             return Some(Err(
                 "cancel refused: only the change set's owner or approver may cancel".to_owned(),

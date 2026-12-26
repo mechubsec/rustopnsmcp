@@ -635,6 +635,7 @@ fn a_window_survives_the_task_id_round_trip() {
         created: BTreeMap::from([(1, "uuid-a".to_owned())]),
         reverted: BTreeSet::new(),
         reverting: false,
+        cancelled: false,
     };
     let encoded = window.task_id();
     assert_eq!(
@@ -993,6 +994,7 @@ async fn restarted_with_open_window(deadline_offset: i64) -> (Rig, Planned, Stri
         created: BTreeMap::new(),
         reverted: BTreeSet::new(),
         reverting: false,
+        cancelled: false,
     };
     let mut pending = claimed;
     pending.task_id = Some(window.task_id());

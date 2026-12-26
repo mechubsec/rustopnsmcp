@@ -239,16 +239,18 @@ async fn a_cancelled_window_records_who_cancelled() {
 }
 
 #[tokio::test]
-async fn a_cancel_finished_by_the_retry_records_one_receipt() {
+async fn a_cancel_finished_after_the_deadline_still_records_a_cancel() {
     let trail = Trail::new();
     let (rig, planned, _) = planned_by_alice(&trail).await;
-    rig.apply(&planned, Some(30)).await;
+    rig.apply(&planned, Some(2)).await;
     rig.device.down.store(true, Ordering::SeqCst);
     rig.server
         .cancel_window(DEVICE, &planned.id, "alice")
         .await
         .unwrap()
         .unwrap_err();
+    // Past the deadline: a rig minute is a second.
+    tokio::time::sleep(Duration::from_millis(3100)).await;
     rig.device.down.store(false, Ordering::SeqCst);
     rig.wait_for_state(&planned.id, ChangeSetState::Failed)
         .await;
