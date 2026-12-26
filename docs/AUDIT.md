@@ -119,9 +119,32 @@ cannot rewrite, plus forwarding it off the guest before it is needed
 
 ## Evidence pipeline flags
 
-Two optional sinks ship hash-chained segments of the trail to a second system.
-They are off unless their endpoint flag is set. Flags are as `rustopnsmcp
---help` lists them.
+Two optional sinks ship hash-chained segments of change-set records to a second
+system. They are off unless their endpoint flag is set. Flags are as
+`rustopnsmcp --help` lists them.
+
+What they send is not the whole audit trail. They send four records about a
+change set: proposed, approved or waived, apply started, and result. They do not
+send reads, refused calls, direct commits, a plan cancelled before apply, or
+`state resolve`. Device names go in clear: `--audit-redact` does not apply to
+these records.
+
+When each record is sent:
+
+- Apply started is saved to the outbox before the firewall is touched. If it
+  cannot be saved, the apply is refused and nothing is written.
+- A result is saved as soon as it is known. For a confirm window, that is when
+  the window is confirmed or reverted.
+- A proposal and an approval go out with the next apply or result, or at a
+  clean stop. A crash can lose them.
+- Saved records are delivered in the background, on the delivery interval.
+
+After a restart, records for a change set planned before it carry no plan
+digest, and an approval also carries no device name or proposer. Join them on
+the change-set id.
+
+At startup the server refuses to start if its first reads from the
+`--ssdf-audit-endpoint` fail.
 
 `--ssdf-audit-*` sends to a ClickHouse endpoint with an insert-only identity:
 

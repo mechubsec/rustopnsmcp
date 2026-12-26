@@ -303,8 +303,23 @@ start. Two servers that share it cannot write to one device at once; the confirm
 window's own revert is the one operation that waits for a held lease instead of
 being refused, retrying until it gets through.
 
+## Stopping and restarting
+
+On SIGTERM (`systemctl stop`, `systemctl restart`, `docker stop`) or Ctrl-C:
+
+- New applies, confirms, window cancels and confirmed direct commits are refused.
+- A change already in progress is finished and recorded before the process
+  exits.
+- An open confirm window stays on record and resumes at the next start. If its
+  deadline passed meanwhile, the change is reverted then.
+- Over HTTP, an open client stream can hold the stop for up to 30 seconds.
+
+The packaged unit allows 300 seconds (`TimeoutStopSec`). After that systemd
+kills the process.
+
 ## An apply interrupted by a restart
 
+A crash, a power loss or a kill after the time limit can stop an apply half way.
 At startup, a change set left `applying` without a window is recorded as
 `failed` only when it creates nothing and every object it touches still matches
 the plan's starting point. Otherwise it stays `applying`, blocks further

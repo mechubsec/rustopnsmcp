@@ -191,7 +191,11 @@ Things that are different from a plain install:
   Environment variables are fixed at container start. To change a key or
   secret, recreate the container with the new env file.
 
-Stop and remove it with `docker rm -f rustopnsmcp`.
+Stop and remove it with
+`docker stop -t 300 rustopnsmcp && docker rm rustopnsmcp`. A stop finishes a
+change in progress on the firewall, and `docker stop` allows only 10 seconds by
+default: `-t 300` gives it time. `docker rm -f`
+kills at once.
 
 ### TLS
 
@@ -216,7 +220,7 @@ clients use. This publishes on every host interface; write
 `-p <host address>:30037:30037` to bind one:
 
 ```sh
-docker rm -f rustopnsmcp
+docker stop -t 300 rustopnsmcp && docker rm rustopnsmcp
 docker run -d --name rustopnsmcp \
   --restart unless-stopped \
   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
@@ -241,7 +245,8 @@ required for any non-loopback bind.
 
 [`packaging/container/compose.example.yaml`](../packaging/container/compose.example.yaml)
 is the same deployment as Compose: read-only root, all capabilities dropped,
-uid 65532, loopback publish, and the entrypoint's flags left alone. Its header
+uid 65532, loopback publish, a 5-minute `stop_grace_period`, and the
+entrypoint's flags left alone. Its header
 lists the directory preparation, which is the section above. From a checkout of
 this repository, copy it next to `config/`, `state/` and `credentials.env`, set
 the image (a digest for production), and start it:
