@@ -1437,3 +1437,68 @@ async fn this_process_does_not_collide_with_its_own_lease() {
         .unwrap();
     assert_eq!(rig.state_of(&second.id).await, ChangeSetState::Applied);
 }
+
+// ---- stopping --------------------------------------------------------------
+
+#[tokio::test]
+async fn a_stop_waits_until_a_running_apply_is_recorded() {
+    let (rig, uuid) = rig_with_one_rule().await;
+    let planned = rig.plan(vec![rename(&uuid, "renamed")]).await;
+    rig.device.set_rule_delay_ms.store(500, Ordering::SeqCst);
+    let tracker = rig.server.options.device_work.clone();
+    let stop = async {
+        while rig.device.writes() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        tracker.close();
+        tracker.wait().await;
+        rig.state_of(&planned.id).await
+    };
+    let ((is_error, _, text), state_at_stop) = tokio::join!(rig.apply(&planned, Some(0)), stop);
+    assert!(!is_error, "{text}");
+    assert_eq!(state_at_stop, ChangeSetState::Applied);
+}
+
+#[tokio::test]
+async fn a_stopping_server_refuses_an_apply_without_claiming_it() {
+    let (rig, uuid) = rig_with_one_rule().await;
+    let planned = rig.plan(vec![rename(&uuid, "renamed")]).await;
+    rig.server.options.device_work.close();
+
+    let (is_error, _, text) = rig.apply(&planned, Some(0)).await;
+
+    assert!(is_error);
+    assert!(
+        text.contains(
+            "apply_opnsense_change_set refused: the server is stopping; try again when it is back"
+        ),
+        "{text}"
+    );
+    assert_eq!(rig.device.writes(), 0);
+    assert_eq!(rig.state_of(&planned.id).await, ChangeSetState::Approved);
+
+    let rig = rig.restart(true).await;
+    let (is_error, _, text) = rig.apply(&planned, Some(0)).await;
+    assert!(!is_error, "{text}");
+}
+
+#[tokio::test]
+async fn a_lapse_while_stopping_writes_nothing_and_keeps_the_window() {
+    let (rig, uuid) = rig_with_one_rule().await;
+    let planned = rig.plan(vec![rename(&uuid, "renamed")]).await;
+    let (is_error, _, text) = rig.apply(&planned, Some(1)).await;
+    assert!(!is_error, "{text}");
+    let writes = rig.device.writes();
+    rig.server.options.device_work.close();
+
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+
+    assert_eq!(rig.device.writes(), writes);
+    let record = rig
+        .server
+        .coordinator
+        .change_set(&planned.id, DEVICE)
+        .await
+        .unwrap();
+    assert!(Window::of(&record).is_some_and(|window| !window.reverting));
+}

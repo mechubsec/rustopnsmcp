@@ -98,6 +98,8 @@ pub struct ServerOptions {
     /// The live token store: apply reads the creating token from it. `None`
     /// (stdio, or HTTP without tokens) skips that check.
     pub token_store: Option<Arc<mecmcp_auth::TokenStoreFile<WriteLimit>>>,
+    /// Every device write holds a token of this; a stop closes it and waits.
+    pub device_work: tokio_util::task::TaskTracker,
 }
 
 impl Default for ServerOptions {
@@ -110,6 +112,7 @@ impl Default for ServerOptions {
             confirm: ConfirmOptions::default(),
             device_leases: None,
             token_store: None,
+            device_work: tokio_util::task::TaskTracker::new(),
         }
     }
 }
@@ -1865,7 +1868,7 @@ impl OpnsenseServer {
                 error.message()
             ));
         }
-        let (claimed, _lease) = match self
+        let (claimed, _work) = match self
             .claim_for_apply(&args.change_set_id, &args.device)
             .await
         {

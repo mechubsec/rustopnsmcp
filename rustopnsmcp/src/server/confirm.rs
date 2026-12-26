@@ -23,6 +23,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
+/// What a device writer holds until the outcome is recorded: the
+/// cross-process lease, and the token a stopping server waits for.
+pub(super) struct DeviceWork {
+    _lease: Option<DeviceLockGuard>,
+    _token: tokio_util::task::task_tracker::TaskTrackerToken,
+}
+
 /// The longest window a caller may ask for, in minutes.
 const MAX_WINDOW_MINS: u32 = 1440;
 
@@ -166,7 +173,7 @@ impl OpnsenseServer {
         &self,
         change_set_id: &str,
         device: &str,
-    ) -> Result<(ChangeSetRecord, Option<DeviceLockGuard>), String> {
+    ) -> Result<(ChangeSetRecord, DeviceWork), String> {
         let _guard = self.device_guard(device).await?;
         self.require_firmware_settled(device).await?;
         let blocker = self
@@ -193,13 +200,13 @@ impl OpnsenseServer {
                 ),
             });
         }
-        let lease = self.take_lease(device, "apply_opnsense_change_set").await?;
+        let work = self.take_lease(device, "apply_opnsense_change_set").await?;
         let claimed = self
             .coordinator
             .claim_change_set_for_apply(change_set_id, device, mecmcp_changeset::ApplyHandle::None)
             .await
             .map_err(|error| format!("apply refused ({}): {}", error.field(), error.message()))?;
-        Ok((claimed, lease))
+        Ok((claimed, work))
     }
 
     /// Refuse while a firmware update, upgrade or reboot this server started
@@ -252,7 +259,8 @@ impl OpnsenseServer {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Take the device's cross-process lease for `operation`, or refuse.
+    /// Take the device's cross-process lease for `operation`, or refuse, as
+    /// a stopping server does. Every device write goes through here.
     ///
     /// Call under the device guard: the guard keeps this process from
     /// colliding with its own lease, so a refusal means another holder.
@@ -260,15 +268,27 @@ impl OpnsenseServer {
         &self,
         device: &str,
         operation: &str,
-    ) -> Result<Option<DeviceLockGuard>, String> {
-        let Some(leases) = &self.options.device_leases else {
-            return Ok(None);
+    ) -> Result<DeviceWork, String> {
+        // Token before the check, so a stop cannot slip in between.
+        let token = self.options.device_work.token();
+        if self.options.device_work.is_closed() {
+            return Err(format!(
+                "{operation} refused: the server is stopping; try again when it is back"
+            ));
+        }
+        let lease = match &self.options.device_leases {
+            Some(leases) => Some(
+                leases
+                    .acquire(device, operation, operation)
+                    .await
+                    .map_err(|error| format!("{operation} refused: {error}"))?,
+            ),
+            None => None,
         };
-        leases
-            .acquire(device, operation, operation)
-            .await
-            .map(Some)
-            .map_err(|error| format!("{operation} refused: {error}"))
+        Ok(DeviceWork {
+            _lease: lease,
+            _token: token,
+        })
     }
 
     pub(super) async fn device_guard(
@@ -565,8 +585,8 @@ impl OpnsenseServer {
             return true;
         };
         // A held lease only delays the revert: the next pass tries again.
-        let _lease = match self.take_lease(device, "window_revert").await {
-            Ok(lease) => lease,
+        let _work = match self.take_lease(device, "window_revert").await {
+            Ok(work) => work,
             Err(refusal) => {
                 tracing::warn!(change_set_id, device, %refusal, "the revert waits for the device lease");
                 self.set_revert_failure(change_set_id, Some(refusal));
@@ -635,7 +655,7 @@ impl OpnsenseServer {
                 window.confirm_deadline_unix
             ));
         }
-        let _lease = self
+        let _work = self
             .take_lease(device, "confirm_opnsense_change_set")
             .await?;
         let mut settled = record;
@@ -676,8 +696,8 @@ impl OpnsenseServer {
                 "cancel refused: only the change set's owner or approver may cancel".to_owned(),
             ));
         }
-        let lease = match self.take_lease(device, "cancel_opnsense_change_set").await {
-            Ok(lease) => lease,
+        let work = match self.take_lease(device, "cancel_opnsense_change_set").await {
+            Ok(work) => work,
             Err(refusal) => return Some(Err(refusal)),
         };
         // A half-done cancel that is not on record could be confirmed after a
@@ -690,7 +710,7 @@ impl OpnsenseServer {
         }
         let mut reverted = BTreeSet::new();
         let result = self.revert_locked(record, window, &mut reverted).await;
-        drop(lease);
+        drop(work);
         drop(guard);
         Some(match result {
             Ok(()) => Ok(serde_json::json!({

@@ -67,3 +67,5 @@ services:
       - --allowed-origin
       - http://client.example.org
     restart: unless-stopped
+    # A stop finishes the device change in progress; the default is 10s.
+    stop_grace_period: 5m
