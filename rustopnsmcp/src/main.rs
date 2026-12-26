@@ -205,14 +205,15 @@ async fn run() -> Result<()> {
         None => None,
     };
 
+    let recorder = evidence
+        .as_ref()
+        .map(mecmcp_audit::EvidenceService::recorder);
     let coordinator = rustopnsmcp::changeset_state::build_coordinator_with(
         cli.state_file.as_deref(),
         std::time::Duration::from_secs(cli.approval_timeout_secs),
         cli.lab_mode(),
         approval_digest_key,
-        evidence
-            .as_ref()
-            .map(mecmcp_audit::EvidenceService::recorder),
+        recorder.clone(),
     )
     .map_err(|error| anyhow::anyhow!("{error}"))?;
 
@@ -234,6 +235,7 @@ async fn run() -> Result<()> {
         device_leases: Some(device_leases),
         feed_origins,
         device_work: device_work.clone(),
+        evidence: recorder,
         web_enabled_approver: cli.web_approver.web_enabled_approver,
         inventory_readonly: cli.inventory_readonly,
         direct_commit,

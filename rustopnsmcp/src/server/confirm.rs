@@ -30,6 +30,12 @@ pub(super) struct DeviceWork {
     _token: tokio_util::task::task_tracker::TaskTrackerToken,
 }
 
+/// The principal of a result this server reached on its own.
+const SERVER_PRINCIPAL: &str = "rustopnsmcp";
+
+const REVERTED_LAPSED: &str = "reverted: the confirm window lapsed";
+const REVERTED_CANCELLED: &str = "reverted: the confirm window was cancelled";
+
 /// The longest window a caller may ask for, in minutes.
 const MAX_WINDOW_MINS: u32 = 1440;
 
@@ -291,6 +297,31 @@ impl OpnsenseServer {
         })
     }
 
+    /// Record how a change set ended, once. `error` is fixed words, never
+    /// device text; empty means success. A failure to save changes nothing:
+    /// the device has already acted.
+    pub(super) fn record_result(
+        &self,
+        change_set_id: &str,
+        device: &str,
+        principal: &str,
+        error: &str,
+    ) {
+        let Some(evidence) = &self.options.evidence else {
+            return;
+        };
+        if let Err(failure) = evidence.result_receipt(
+            change_set_id,
+            change_set_id,
+            device,
+            principal,
+            error.is_empty(),
+            error,
+        ) {
+            tracing::error!(change_set_id, %failure, "the result receipt could not be saved");
+        }
+    }
+
     pub(super) async fn device_guard(
         &self,
         device: &str,
@@ -317,6 +348,7 @@ impl OpnsenseServer {
         claimed: ChangeSetRecord,
         mins: u32,
         outcome: &Outcome,
+        principal: &str,
     ) -> Result<u64, String> {
         let window = Window {
             confirm_deadline_unix: unix_seconds_now().saturating_add(
@@ -346,24 +378,38 @@ impl OpnsenseServer {
             return Ok(window.confirm_deadline_unix);
         };
         let recording = format!("{}: {}", error.field(), error.message());
+        let (id, device) = (claimed.id.clone(), claimed.device.clone());
         let mut reverted = BTreeSet::new();
         Err(
             match self.run_revert(&claimed, &window, &mut reverted).await {
                 Ok(()) => {
                     self.settle_failed(claimed, "a reverted change set could not be settled")
                         .await;
+                    self.record_result(
+                        &id,
+                        &device,
+                        principal,
+                        "the confirm window could not be recorded; the change was reverted",
+                    );
                     format!(
                         "the confirm window could not be recorded ({recording}), so the change was \
                      reverted"
                     )
                 }
-                Err(failure) => format!(
-                    "the confirm window could not be recorded ({recording}) and the revert failed; \
-                 change set {} stays applying. Check the device, then settle it with `state \
-                 resolve`. {}",
-                    claimed.id,
-                    super::audit::untrusted(&failure, "apply_opnsense_change_set.failure")
-                ),
+                Err(failure) => {
+                    self.record_result(
+                        &id,
+                        &device,
+                        principal,
+                        "the confirm window could not be recorded and the revert failed",
+                    );
+                    format!(
+                        "the confirm window could not be recorded ({recording}) and the revert \
+                         failed; change set {id} stays applying. Check the device, then settle it \
+                         with `state resolve`. {}",
+                        super::audit::untrusted(&failure, "apply_opnsense_change_set.failure")
+                    )
+                }
             },
         )
     }
@@ -445,6 +491,8 @@ impl OpnsenseServer {
         mut record: ChangeSetRecord,
         window: Window,
         reverted: &mut BTreeSet<usize>,
+        principal: &str,
+        reason: &str,
     ) -> Result<(), String> {
         reverted.extend(window.reverted.iter().copied());
         // Best effort: after the deadline nothing can confirm the change, and a
@@ -468,6 +516,7 @@ impl OpnsenseServer {
                 {
                     Ok(()) => {
                         self.set_revert_failure(&record.id, None);
+                        self.record_result(&record.id, &record.device, principal, reason);
                         return Ok(());
                     }
                     Err(error) => format!(
@@ -594,7 +643,16 @@ impl OpnsenseServer {
             }
         };
         let mut audit = super::audit::open_window_revert(change_set_id, device, &record.owner);
-        match self.revert_locked(record, window, reverted).await {
+        // A reverting window before its deadline is a cancel being retried.
+        let reason = if window.reverting && unix_seconds_now() < window.confirm_deadline_unix {
+            REVERTED_CANCELLED
+        } else {
+            REVERTED_LAPSED
+        };
+        match self
+            .revert_locked(record, window, reverted, SERVER_PRINCIPAL, reason)
+            .await
+        {
             Ok(()) => {
                 audit.succeed();
                 tracing::warn!(
@@ -666,6 +724,7 @@ impl OpnsenseServer {
             .await
             .map_err(|error| format!("confirm refused ({}): {}", error.field(), error.message()))?;
         self.set_revert_failure(operation_id, None);
+        self.record_result(operation_id, device, principal, "");
         Ok(serde_json::json!({
             "change_set_id": operation_id,
             "operation_id": operation_id,
@@ -709,7 +768,9 @@ impl OpnsenseServer {
             )));
         }
         let mut reverted = BTreeSet::new();
-        let result = self.revert_locked(record, window, &mut reverted).await;
+        let result = self
+            .revert_locked(record, window, &mut reverted, principal, REVERTED_CANCELLED)
+            .await;
         drop(work);
         drop(guard);
         Some(match result {
@@ -812,6 +873,12 @@ impl OpnsenseServer {
         let Ok(_guard) = self.device_guard(&record.device).await else {
             return;
         };
+        // So a stop waits for the receipt; a stopping server leaves the record
+        // for the next start.
+        let _token = self.options.device_work.token();
+        if self.options.device_work.is_closed() {
+            return;
+        }
         let mut settled = record;
         settled.state = ChangeSetState::Failed;
         match self
@@ -819,10 +886,18 @@ impl OpnsenseServer {
             .update_change_set_from(ChangeSetState::Applying, settled.clone())
             .await
         {
-            Ok(()) => tracing::warn!(
-                change_set_id = %settled.id,
-                "an interrupted apply left the device as planned from; recorded as failed"
-            ),
+            Ok(()) => {
+                tracing::warn!(
+                    change_set_id = %settled.id,
+                    "an interrupted apply left the device as planned from; recorded as failed"
+                );
+                self.record_result(
+                    &settled.id,
+                    &settled.device,
+                    SERVER_PRINCIPAL,
+                    "interrupted: the device still matches the plan's starting point",
+                );
+            }
             Err(error) => tracing::error!(
                 change_set_id = %settled.id,
                 message = error.message(),

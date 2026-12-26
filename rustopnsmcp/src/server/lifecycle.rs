@@ -2,6 +2,7 @@
 //! a device or an MCP session.
 
 use super::confirm::{ConfirmOptions, Window, resolve_window};
+use mecmcp_audit::recorder::EvidenceRecorder;
 use mecmcp_auth::{TokenEntry, TokenStore};
 use mecmcp_changeset::{ChangeSetOutput, ChangeSetRecord, ChangeSetState, ChangesetCoordinator};
 use rustopnsmcp_core::changeset::{StagedAction, StagedMutation, State, mutations_of};
@@ -120,6 +121,7 @@ pub(crate) fn check_creator(
 /// Returns the coordinator's refusal, naming the field it objected to.
 pub(crate) async fn finish_creation(
     coordinator: &ChangesetCoordinator,
+    evidence: Option<&EvidenceRecorder>,
     record: ChangeSetRecord,
 ) -> Result<ChangeSetOutput, String> {
     let (id, device, owner, digest) = (
@@ -138,6 +140,11 @@ pub(crate) async fn finish_creation(
                 error.message()
             )
         })?;
+    // `insert_change_set` records nothing, and the waiver's record takes its
+    // device and digest from this one.
+    if let Some(evidence) = evidence {
+        evidence.proposal(&id, &id, &device, &owner, &digest);
+    }
     coordinator
         .waive_if_lab_mode(id, device, owner, digest)
         .await
@@ -581,7 +588,7 @@ mod tests {
         let planned = record("alice", "fw-1", ResourceKind::Alias);
         let id = planned.id.clone();
 
-        let created = finish_creation(&coordinator, planned).await.unwrap();
+        let created = finish_creation(&coordinator, None, planned).await.unwrap();
         assert_eq!(created.state, ChangeSetState::Approved);
         assert_eq!(created.approver, None);
         assert_eq!(created.approval_waiver.as_deref(), Some("lab-mode"));
@@ -596,9 +603,13 @@ mod tests {
     #[tokio::test]
     async fn without_lab_mode_creation_awaits_a_second_principal() {
         let coordinator = coordinator(false);
-        let created = finish_creation(&coordinator, record("alice", "fw-1", ResourceKind::Alias))
-            .await
-            .unwrap();
+        let created = finish_creation(
+            &coordinator,
+            None,
+            record("alice", "fw-1", ResourceKind::Alias),
+        )
+        .await
+        .unwrap();
         assert_eq!(created.state, ChangeSetState::Planned);
         assert_eq!(created.approval_waiver, None);
     }
@@ -606,9 +617,13 @@ mod tests {
     #[tokio::test]
     async fn a_pending_plan_blocks_a_second_one_for_the_same_owner_and_device() {
         let coordinator = coordinator(false);
-        finish_creation(&coordinator, record("alice", "fw-1", ResourceKind::Alias))
-            .await
-            .unwrap();
+        finish_creation(
+            &coordinator,
+            None,
+            record("alice", "fw-1", ResourceKind::Alias),
+        )
+        .await
+        .unwrap();
         assert!(
             ensure_no_pending(&coordinator, "alice", "fw-1")
                 .await
@@ -671,7 +686,7 @@ mod tests {
         let coordinator = coordinator(true);
         let planned = record("alice", "fw-1", ResourceKind::Alias);
         let (id, digest) = (planned.id.clone(), planned.digest.clone());
-        finish_creation(&coordinator, planned).await.unwrap();
+        finish_creation(&coordinator, None, planned).await.unwrap();
 
         let error = approve(
             &coordinator,
@@ -851,7 +866,7 @@ mod tests {
         let coordinator = coordinator(false);
         let planned = record("alice", "fw-1", ResourceKind::Alias);
         let id = planned.id.clone();
-        finish_creation(&coordinator, planned).await.unwrap();
+        finish_creation(&coordinator, None, planned).await.unwrap();
         assert!(
             ensure_no_pending(&coordinator, "alice", "fw-1")
                 .await

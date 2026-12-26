@@ -269,6 +269,8 @@ pub(crate) struct Rig {
     pub(crate) registry_file: PathBuf,
     /// Whether the server runs with `--allow-direct-commit`.
     pub(crate) allow_direct_commit: bool,
+    /// The recorder both the coordinator and the server are given.
+    pub(crate) evidence: Option<Arc<mecmcp_audit::recorder::EvidenceRecorder>>,
 }
 
 impl Rig {
@@ -285,6 +287,7 @@ impl Rig {
             server,
             client,
             allow_direct_commit,
+            evidence,
         } = self;
         async move {
             client.cancel().await.unwrap();
@@ -301,6 +304,7 @@ impl Rig {
                 registry_file,
                 state_file_configured,
                 allow_direct_commit,
+                evidence,
             )
             .await
         }
@@ -312,6 +316,14 @@ impl Rig {
 
     /// A rig whose server runs with `--allow-direct-commit` as given.
     pub(crate) async fn new_with(state_file_configured: bool, allow_direct_commit: bool) -> Rig {
+        Rig::new_recording(state_file_configured, allow_direct_commit, None).await
+    }
+
+    pub(crate) async fn new_recording(
+        state_file_configured: bool,
+        allow_direct_commit: bool,
+        evidence: Option<Arc<mecmcp_audit::recorder::EvidenceRecorder>>,
+    ) -> Rig {
         let (device, port, ca_pem) = start_mock().await;
         let dir = tempfile::tempdir().unwrap();
         let (ca, key, secret) = (
@@ -337,6 +349,7 @@ impl Rig {
             registry_file,
             state_file_configured,
             allow_direct_commit,
+            evidence,
         )
         .await
     }
@@ -347,13 +360,16 @@ impl Rig {
         registry_file: PathBuf,
         state_file_configured: bool,
         allow_direct_commit: bool,
+        evidence: Option<Arc<mecmcp_audit::recorder::EvidenceRecorder>>,
     ) -> Rig {
         let registry = Arc::new(DeviceRegistry::load(&registry_file).unwrap());
         let state_file = dir.path().join("state.json");
-        let coordinator = crate::changeset_state::build_coordinator(
+        let coordinator = crate::changeset_state::build_coordinator_with(
             state_file_configured.then_some(state_file.as_path()),
             Duration::from_secs(3600),
             true,
+            None,
+            evidence.clone(),
         )
         .unwrap();
         let options = ServerOptions {
@@ -366,6 +382,7 @@ impl Rig {
             },
             direct_commit: mecmcp_audit::DirectCommitPolicy::new(allow_direct_commit),
             device_leases: Some(crate::startup::device_leases(&dir.path().join("leases")).unwrap()),
+            evidence: evidence.clone(),
             ..ServerOptions::default()
         };
         let server = OpnsenseServer::new(registry, options, coordinator).unwrap();
@@ -383,6 +400,7 @@ impl Rig {
             dir,
             registry_file,
             allow_direct_commit,
+            evidence,
         }
     }
 
