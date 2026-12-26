@@ -31,7 +31,7 @@ workflows.
 
 ## Status
 
-**[v1.1.0](https://github.com/mechubsec/rustopnsmcp/releases/tag/v1.1.0) is the current release (beta).** It has run only
+**[v1.1.1](https://github.com/mechubsec/rustopnsmcp/releases/tag/v1.1.1) is the current release (beta).** It has run only
 against the maintainer's lab firewall so far.
 
 **Verified against OPNsense 26.7.5 and 26.7.11 (opnsense-lab):** every read, change
