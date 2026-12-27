@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-26
+
 ### Fixed
 
 - In 1.0.0 to 1.1.1 the SSDF evidence export recorded no proposal, apply or
@@ -16,6 +18,20 @@ follows [Semantic Versioning](https://semver.org/).
   finishes the one in progress and flushes the export. The packaged unit allows
   300 seconds for it, and the Compose example 5 minutes. See
   [OPERATIONS.md](docs/OPERATIONS.md#stopping-and-restarting).
+
+### Before going back to 1.1.1
+
+- **Let every cancel in progress finish first.** 1.1.1 cannot read a confirm window that 1.1.2
+  saved with an unfinished cancel.
+
+### Known limits
+
+- After a restart, later evidence records of an older change set carry an empty plan digest.
+- A crash between sending a result and saving the state can lead to a second result record for
+  one change set. So can a failed revert that is settled later, if its window could not be saved.
+- A change set refused before its apply starts gets no result record.
+- Over stdio, the reply to a change that finishes during a stop may be lost. The change and its
+  record are not.
 
 ## [1.1.1] - 2026-12-26
 
