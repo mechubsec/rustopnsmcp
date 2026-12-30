@@ -52,7 +52,7 @@ Two refs would give two copies of shared types the compiler treats as unrelated.
 Every command, flag and path in the documentation must exist. The gate checks
 flags against `rustopnsmcp --help` (and each subcommand's), relative links, and
 `packaging/…` paths. A new file in `docs/` must be linked from the
-README's Documentation list. The site override example inside
+README. The site override example inside
 `docs/HOW-TO-SETUP-LXC.md` must stay identical to
 `packaging/systemd/rustopnsmcp.override.conf.example`.
 
