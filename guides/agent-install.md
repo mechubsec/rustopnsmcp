@@ -182,8 +182,8 @@ Safety defaults you must keep and state to the user:
   token minted with `--actor-type human`; the creator cannot approve its own
   change set. Do not pass `--lab-mode`.
 - OPNsense writes persist to `config.xml` immediately and take effect on
-  `apply`, and a partial apply is a reachable outcome (see the README
-  "Status"). Never apply a change set as part of the install.
+  `apply`, and a partial apply is a reachable outcome (see the
+  [limits](../docs/reference.md#limits)). Never apply a change set as part of the install.
 
 ## 5. Confirm
 
