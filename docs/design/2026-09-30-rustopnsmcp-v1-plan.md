@@ -10523,7 +10523,10 @@ and is retried. Those rest on the mock tests.
 - The lab was rolled back to `baseline-seeded` and re-tagged. That removed os-frr.
 
 **Not run live:** a major `upgrade`, since none was offered, and an IDS update that starts,
-since the lab has no ruleset enabled. Both rest on the mock tests. The rigs share no lease
+since the lab has no ruleset enabled. Both rest on the mock tests. (The IDS update was run
+later, on 2027-01-01: release 1.1.2 against OPNsense 26.7.5 with one ruleset,
+`abuse.ch.feodotracker.rules`, enabled through the device API, downloaded it and set its
+`modified_local`. The major upgrade is still mock only.) The rigs share no lease
 directory, so two servers contending for one lease were only tested in-process.
 
 **Security review:** no critical or high. The conditions of the sign-off (a revert runs the

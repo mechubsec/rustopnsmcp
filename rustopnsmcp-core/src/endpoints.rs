@@ -7,8 +7,7 @@
 //! below follow that documented convention and the module/controller names
 //! OPNsense's own core plugins use. Reads and change-set writes are verified
 //! against a live OPNsense 26.7.5 and 26.7.11 (opnsense-lab). A major firmware
-//! upgrade, and an IDS rule update that downloads something, have only been
-//! tested against a mock device.
+//! upgrade has only been tested against a mock device.
 //!
 //! Search-style endpoints (`search_*`) are OPNsense's paginated list
 //! convention: a `POST` with a JSON body (`current`, `rowCount`, `searchPhrase`)

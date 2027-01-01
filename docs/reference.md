@@ -9,7 +9,8 @@ maintainer's lab firewall so far.
 
 **Verified against OPNsense 26.7.5 and 26.7.11 (opnsense-lab):** every read, change
 sets of every kind it writes, the confirm window, a forced partial apply, a config
-revert, and a firmware update and reboot.
+revert, and a firmware update and reboot. On 26.7.5, an IDS rule update that
+downloaded a ruleset.
 
 ## What it covers
 
@@ -30,8 +31,7 @@ from the environment or an owner-only file; TLS is always verified.
   a plan; with it, each needs `--allow-direct-commit`. Device leases in
   `--device-lease-dir` (default `/var/lib/rustopnsmcp/device-leases`) keep two
   servers from writing to one device at once.
-- A major firmware `upgrade`, and an IDS rule update that downloads something, have
-  only been tested against a mock device.
+- A major firmware `upgrade` has only been tested against a mock device.
 - Virtual IPs in CARP mode cannot be changed, and outbound NAT only in hybrid or
   manual mode.
 - Automatic and legacy filter rules can be listed but not changed.
