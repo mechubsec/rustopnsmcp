@@ -91,6 +91,10 @@ pub(crate) fn direct_commit_hints(arguments: Option<&JsonObject>) -> Vec<(&'stat
     .collect()
 }
 
+/// Where the create handler notes a change set that lab mode approved, for
+/// `call_tool` to put on the call's record: `(change set id, waiver reason)`.
+pub(crate) type Waived = std::sync::Arc<std::sync::OnceLock<(String, String)>>;
+
 /// Open the scope for one call.
 pub(crate) fn open(
     caller: Option<&CallerCtx<WriteLimit>>,

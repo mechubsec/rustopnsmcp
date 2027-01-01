@@ -1671,6 +1671,13 @@ impl OpnsenseServer {
             Ok(created) => created,
             Err(refusal) => return tool_error(refusal),
         };
+        if let (Some(waived), Some(reason)) = (
+            context.extensions.get::<audit::Waived>(),
+            &created.approval_waiver,
+        ) {
+            // Set once: this is the only writer, once per call.
+            let _ = waived.set((created.change_set_id.clone(), reason.clone()));
+        }
 
         let result = serde_json::json!({
             "change_set_id": created.change_set_id,
@@ -2373,7 +2380,7 @@ impl ServerHandler for OpnsenseServer {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        context: RequestContext<RoleServer>,
+        mut context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
         let caller = caller_from_extensions::<WriteLimit>(&context.extensions);
         let tool = request.name.to_string();
@@ -2407,8 +2414,14 @@ impl ServerHandler for OpnsenseServer {
             return Ok(CallToolResponse::Complete(tool_error(refusal)));
         }
 
+        let waived = audit::Waived::default();
+        context.extensions.insert(waived.clone());
         let call = ToolCallContext::new(self, request, context);
         let result = self.tool_router.call(call).await;
+        if let Some((change_set_id, reason)) = waived.get() {
+            audit.meta("change_set_id", change_set_id.clone());
+            audit.meta("approval_waiver", reason.clone());
+        }
         audit::settle(&mut audit, &result);
         result
     }

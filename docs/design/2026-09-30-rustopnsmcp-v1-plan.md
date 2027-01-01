@@ -10590,7 +10590,8 @@ before the service did.
 - A call without a token got 401, and so did a revoked token. A wrong host name got 421.
 - The service came back after a guest reboot, and the certificate renewal passed a dry run.
 - The lab-mode waiver is on the change set and in its status. The audit log does not carry
-  it, so an audit reader has to look the change set up.
+  it, so an audit reader has to look the change set up. (Fixed after 1.1.2: the create
+  call's record now carries it.)
 
 ---
 
