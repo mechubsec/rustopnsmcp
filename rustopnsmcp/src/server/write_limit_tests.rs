@@ -364,6 +364,29 @@ async fn a_limited_token_cannot_direct_commit() {
 }
 
 #[test]
+fn a_change_set_waived_by_lab_mode_says_so_in_its_audit_record() {
+    let mut id = String::new();
+    let captured = run_with_capture(|| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        id = runtime.block_on(async {
+            let (rig, uuid, _, _) = two_rules().await;
+            let args = create_args(&rig, &[&uuid]).await;
+            let (is_error, body, text) = rig.call(CREATE, args).await;
+            assert!(!is_error, "{text}");
+            body["change_set_id"].as_str().unwrap().to_owned()
+        });
+    });
+    assert!(captured.contains("approval_waiver=lab-mode"), "{captured}");
+    assert!(
+        captured.contains(&format!("change_set_id={id}")),
+        "{captured}"
+    );
+}
+
+#[test]
 fn a_refused_direct_commit_is_audited_with_the_reason() {
     let captured = run_with_capture(|| {
         let runtime = tokio::runtime::Builder::new_current_thread()

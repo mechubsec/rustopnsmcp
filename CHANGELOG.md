@@ -6,6 +6,12 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The audit record of a `create_opnsense_change_set` call says when lab mode
+  approved the change set (`approval_waiver=lab-mode`, with its
+  `change_set_id`). See [AUDIT.md](docs/AUDIT.md).
+
 ## [1.1.2] - 2026-12-26
 
 ### Fixed
