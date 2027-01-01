@@ -6,11 +6,21 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The evidence export now gets a result record when an apply refuses a change
+  set and marks it failed before writing anything.
+
 ### Added
 
 - The audit record of a `create_opnsense_change_set` call says when lab mode
   approved the change set (`approval_waiver=lab-mode`, with its
   `change_set_id`). See [AUDIT.md](docs/AUDIT.md).
+
+### Known limits
+
+- A refusal that leaves the change set open, or a change set that expires
+  unused, gets no result record.
 
 ## [1.1.2] - 2026-12-26
 

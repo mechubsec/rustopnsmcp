@@ -135,6 +135,9 @@ When each record is sent:
   cannot be saved, the apply is refused and nothing is written.
 - A result is saved as soon as it is known. For a confirm window, that is when
   the window is confirmed or reverted.
+- An apply that refuses a change set and marks it failed before writing sends a
+  result with no apply started. A refusal that leaves the change set open, or a
+  change set that expires unused, gets no result record.
 - A proposal and an approval go out with the next apply or result, or at a
   clean stop. A crash can lose them.
 - Saved records are delivered in the background, on the delivery interval.
