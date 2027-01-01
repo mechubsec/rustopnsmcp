@@ -6,6 +6,7 @@ use super::confirm::tests::{DEVICE, OWNER, Planned, Rig, rename, rule};
 use mecmcp_audit::evidence::{ClosedSegment, EvidenceRecord};
 use mecmcp_audit::recorder::{EvidenceRecorder, RecorderConfig, SpoolError};
 use mecmcp_changeset::ChangeSetState;
+use rustopnsmcp_core::changeset::{ResourceKind, StagedMutation};
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt as _;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -124,9 +125,17 @@ impl Trail {
 /// A rename planned by `alice`, so a test can tell the owner from the caller
 /// that applies (`OWNER`, the principal of a call with no token).
 async fn planned_by_alice(trail: &Trail) -> (Rig, Planned, String) {
+    planned_by_alice_with(trail, |uuid| rename(uuid, "changed")).await
+}
+
+/// [`planned_by_alice`] with the one mutation the test chooses.
+async fn planned_by_alice_with(
+    trail: &Trail,
+    mutation: impl FnOnce(&str) -> StagedMutation,
+) -> (Rig, Planned, String) {
     let rig = trail.rig().await;
     let uuid = rig.device.add_rule(rule("original"));
-    let planned = rig.plan_as("alice", vec![rename(&uuid, "changed")]).await;
+    let planned = rig.plan_as("alice", vec![mutation(&uuid)]).await;
     trail
         .recorder
         .proposal(&planned.id, &planned.id, DEVICE, "alice", &planned.digest);
@@ -379,5 +388,30 @@ async fn an_unsaved_apply_intent_refuses_the_apply_before_any_write() {
                 "refused: the apply-intent record could not be saved"
             ),
         ]
+    );
+}
+
+#[tokio::test]
+async fn a_claimed_change_set_refused_before_its_apply_gets_a_result() {
+    let trail = Trail::new();
+    // Staged behind the create tool's back: apply is what refuses the field.
+    let (rig, planned, _) = planned_by_alice_with(&trail, |uuid| {
+        StagedMutation::update(ResourceKind::Rule, uuid, json!({ "not_writable": "1" }))
+    })
+    .await;
+
+    let (is_error, _, text) = rig.apply(&planned, Some(0)).await;
+
+    assert!(is_error && text.contains("refuses to write"), "{text}");
+    assert_eq!(rig.device.writes(), 0);
+    assert_eq!(rig.state_of(&planned.id).await, ChangeSetState::Failed);
+    assert_eq!(
+        trail.records(&planned.id),
+        [seen(
+            "receipt",
+            OWNER,
+            &planned.digest,
+            "refused: a staged field is not writable"
+        )]
     );
 }

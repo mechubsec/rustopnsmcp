@@ -1907,6 +1907,7 @@ impl OpnsenseServer {
             Err(refusal) => return tool_error(refusal),
         };
 
+        let principal = Self::principal(caller.as_ref());
         if unix_seconds_now() >= claimed.expires_at_unix {
             let deadline = claimed.expires_at_unix;
             self.settle_failed(
@@ -1914,6 +1915,12 @@ impl OpnsenseServer {
                 "an expired change set could not be settled after its claim",
             )
             .await;
+            self.record_result(
+                &args.change_set_id,
+                &args.device,
+                &principal,
+                "refused: the approval window closed",
+            );
             return tool_error(format!(
                 "apply refused: the approval window closed at {deadline}; nothing was \
                  written. Re-plan and re-approve before applying."
@@ -1929,6 +1936,12 @@ impl OpnsenseServer {
                      plan failed to read",
                 )
                 .await;
+                self.record_result(
+                    &args.change_set_id,
+                    &args.device,
+                    &principal,
+                    "refused: the stored plan could not be read",
+                );
                 return *result;
             }
         };
@@ -1940,10 +1953,15 @@ impl OpnsenseServer {
                      writable-field check failed",
             )
             .await;
+            self.record_result(
+                &args.change_set_id,
+                &args.device,
+                &principal,
+                "refused: a staged field is not writable",
+            );
             return tool_error(format!("apply refused: {e}"));
         }
 
-        let principal = Self::principal(caller.as_ref());
         // On disk before the firewall is touched, or the firewall is not.
         if let Some(evidence) = &self.options.evidence
             && let Err(error) = evidence.apply_intent(
